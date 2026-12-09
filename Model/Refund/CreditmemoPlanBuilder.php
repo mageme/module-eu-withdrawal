@@ -36,6 +36,7 @@ class CreditmemoPlanBuilder
         private readonly CreditMemoQtyExpander $qtyExpander,
         private readonly PostApprovalActionPolicy $actionPolicy,
         private readonly ScopeConfigInterface $scopeConfig,
+        private readonly ShippingAmountResolver $shippingAmounts,
     ) {
     }
 
@@ -64,6 +65,10 @@ class CreditmemoPlanBuilder
 
         if (!$prefill->coverageClean) {
             return $this->manual($currency, 'no single covering invoice');
+        }
+
+        if ($prefill->deliveryOnAnotherInvoice) {
+            return $this->manual($currency, 'delivery on another invoice', $prefill->invoiceId, $prefill->items, 0.0);
         }
 
         $invoiceId = $prefill->invoiceId;
@@ -100,6 +105,11 @@ class CreditmemoPlanBuilder
      * the first invoice as a fallback - so partial and multi-invoice orders still
      * get a usable form. `coverageClean` is true only when a single invoice
      * cleanly covered every withdrawn order-item.
+     *
+     * Owed delivery is posted only against an invoice that carried shipping:
+     * core caps a memo's shipping at its invoice's only by default, and Magento
+     * puts the delivery on one invoice. Against any other the memo refunds no
+     * delivery and `deliveryOnAnotherInvoice` says so.
      */
     public function resolvePrefill(RequestInterface $request, OrderInterface $order): CreditmemoPrefill
     {
@@ -109,7 +119,11 @@ class CreditmemoPlanBuilder
         $items = $this->qtyExpander->expand($order, $qtys);
 
         $shippingRefund = $request->getShippingRefund();
-        $shippingAmount = ($shippingRefund !== null && (float) $shippingRefund > 0.0) ? null : 0.0;
+        $deliveryOwed = $shippingRefund !== null && (float) $shippingRefund > 0.0;
+        $deliveryOnAnotherInvoice = $deliveryOwed && !$this->invoiceCarriesShipping($order, $invoiceId);
+        $shippingAmount = $deliveryOwed && !$deliveryOnAnotherInvoice
+            ? $this->shippingAmounts->creditmemoShippingAmount($order)
+            : 0.0;
 
         $totalRefund = $request->getTotalRefund();
 
@@ -119,7 +133,29 @@ class CreditmemoPlanBuilder
             shippingAmount: $shippingAmount,
             expectedTotal: $totalRefund === null ? 0.0 : (float) $totalRefund,
             coverageClean: $coveringInvoiceId !== null,
+            deliveryOnAnotherInvoice: $deliveryOnAnotherInvoice,
         );
+    }
+
+    /**
+     * Whether the invoice charged any shipping. With no invoice there is nothing to post against.
+     *
+     * @param OrderInterface $order
+     * @param int|null $invoiceId
+     * @return bool
+     */
+    private function invoiceCarriesShipping(OrderInterface $order, ?int $invoiceId): bool
+    {
+        if ($invoiceId === null) {
+            return true;
+        }
+        foreach ($order->getInvoiceCollection() as $invoice) {
+            if ((int) $invoice->getId() === $invoiceId) {
+                return (float) $invoice->getBaseShippingAmount() > 0.0;
+            }
+        }
+
+        return true;
     }
 
     /**

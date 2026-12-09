@@ -108,7 +108,10 @@ class RefundCalculator
         //
         // Only what a native credit memo has not already paid back: carriage can
         // be refunded on its own, without touching a single item quantity.
-        $shipping = $this->shippingAmounts->resolveRefundable($order);
+        $shipping = $this->shippingAmounts->resolveRefundable(
+            $order,
+            $isFullReturn && $this->takesEverythingLeft($order, $items),
+        );
         $shippingNet = $isFullReturn ? $shipping->net() : 0.0;
         $shippingTax = $isFullReturn ? $shipping->taxTotal() : 0.0;
         $shippingRefund = $this->round4($shippingNet + $shippingTax);
@@ -158,6 +161,27 @@ class RefundCalculator
             orderAdjustmentRefund: $orderAdjustment,
             shippingTaxRefund: $shippingTax,
         );
+    }
+
+    /**
+     * Whether a withdrawal of these quantities takes every unit still refundable on the order — none cancelled,
+     * refunded by a credit memo or held back (ineligible, or held by another request) — so its credit memo is
+     * the last one and core caps its tax at what the order has left to refund.
+     *
+     * @param OrderInterface $order
+     * @param array<int, int> $items order_item_id => qty
+     * @return bool
+     */
+    public function takesEverythingLeft(OrderInterface $order, array $items): bool
+    {
+        foreach ($this->returnableItems->resolve($order) as $oi) {
+            $left = $this->returnableQty($order, $oi);
+            if ($left > 0.0 && abs((float) ($items[(int) $oi->getItemId()] ?? 0) - $left) > 0.0001) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

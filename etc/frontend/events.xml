@@ -9,11 +9,4 @@
         <observer name="mageme_eu_withdrawal_recaptcha_on_lookup"
                   instance="MageMe\EUWithdrawal\Observer\ReCaptchaLookupObserver"/>
     </event>
-    <!--
-        controller_action_predispatch_checkout_index_index server-side
-        fallback (RecordPrecontractDisplayServerSide) moved to
-        MageMe_EUWithdrawalAnnexI (phase-33). The base module has no need for the
-        server-side display fallback because LiveSnapshotResolver does
-        not persist anything.
-    -->
 </config>

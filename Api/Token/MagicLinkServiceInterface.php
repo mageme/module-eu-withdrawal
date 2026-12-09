@@ -42,6 +42,18 @@ interface MagicLinkServiceInterface
     public function resolveOrder(string $plainToken): ?int;
 
     /**
+     * Order entity id of a token that resolveOrder() would accept now,
+     * without recording a use: no access timestamps are written and no
+     * audit event is dispatched.
+     *
+     * Returns null in the same cases as resolveOrder().
+     *
+     * @param string $plainToken
+     * @return int|null
+     */
+    public function peekOrder(string $plainToken): ?int;
+
+    /**
      * Issue a fresh token for the supplied order, or return an
      * already-active token if one exists.
      *

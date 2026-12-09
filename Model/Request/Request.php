@@ -349,6 +349,13 @@ class Request extends AbstractModel implements RequestInterface
         return $this;
     }
 
+    /** When the guest lookup link behind this request was requested (UTC 'Y-m-d H:i:s'), or null. */
+    public function getLinkRequestedAt(): ?string
+    {
+        $v = $this->getData(self::LINK_REQUESTED_AT);
+        return $v === null ? null : (string) $v;
+    }
+
     /** Get acknowledged at. */
     public function getAcknowledgedAt(): ?string
     {
@@ -415,6 +422,12 @@ class Request extends AbstractModel implements RequestInterface
     {
         $this->setData(self::RECEIPT_LAST_ERROR, $receiptLastError);
         return $this;
+    }
+
+    /** Whether staff queued the receipt with Resend Receipt and its send has not ended yet. */
+    public function getReceiptResendRequested(): bool
+    {
+        return (int) $this->getData(self::RECEIPT_RESEND_REQUESTED) === 1;
     }
 
     /** Get period end at. */

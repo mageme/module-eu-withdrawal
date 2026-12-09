@@ -13,22 +13,22 @@ use MageMe\EUWithdrawal\Api\EligibilityEngineInterface;
 use MageMe\EUWithdrawal\Api\Receipt\ContentHasherInterface;
 use MageMe\EUWithdrawal\Exception\ItemCapacityExceededException;
 use MageMe\EUWithdrawal\Exception\NoEligibleItemsException;
+use MageMe\EUWithdrawal\Model\Eligibility\DeadlineReferenceTime;
 use MageMe\EUWithdrawal\Model\EligibilityEngine;
 use MageMe\EUWithdrawal\Model\EligibilityRequestBuilder;
 use MageMe\EUWithdrawal\Model\EligibilitySnapshot;
 use MageMe\EUWithdrawal\Model\Frontend\ReasonsConfigReader;
-use MageMe\EUWithdrawal\Model\Item\ReturnableItemsResolver;
-use MageMe\EUWithdrawal\Model\Frontend\SelectionModeConfig;
 use MageMe\EUWithdrawal\Model\Lookup\OrderLookupByIncrementId;
 use MageMe\EUWithdrawal\Model\Receipt\ReceiptBuilder;
-use MageMe\EUWithdrawal\Model\Refund\BundleRefundedQtyResolver;
 use MageMe\EUWithdrawal\Model\Refund\RefundCalculator;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Event\ManagerInterface as EventManagerInterface;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Stdlib\DateTime\DateTime;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Store\Model\ScopeInterface;
+use Psr\Log\LoggerInterface;
 
 class RequestCreator
 {
@@ -49,8 +49,9 @@ class RequestCreator
      * @param ScopeConfigInterface $scopeConfig
      * @param ReasonsConfigReader $reasonsConfig
      * @param ReceiptBuilder $receiptBuilder
-     * @param SelectionModeConfig $selectionModeConfig
-     * @param BundleRefundedQtyResolver $refundedQty
+     * @param SelectionFilter $selectionFilter
+     * @param LoggerInterface $logger
+     * @param DeadlineReferenceTime $deadlineReferenceTime
      * @param ?ContentHasherInterface $contentHasher The base module ships with no binding;
      *        Pro `MageMe_EUWithdrawalReceiptVerify` registers a `<preference>`
      *        in its `etc/di.xml` to satisfy this argument.
@@ -67,11 +68,9 @@ class RequestCreator
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly ReasonsConfigReader $reasonsConfig,
         private readonly ReceiptBuilder $receiptBuilder,
-        private readonly SelectionModeConfig $selectionModeConfig,
-        private readonly ReturnableItemsResolver $returnableItems,
-        private readonly \MageMe\EUWithdrawal\Model\Seal\BundleSealSubjectResolver $sealSubjects,
-        private readonly \MageMe\EUWithdrawal\Model\Seal\BundleSealReducer $sealReducer,
-        private readonly BundleRefundedQtyResolver $refundedQty,
+        private readonly SelectionFilter $selectionFilter,
+        private readonly LoggerInterface $logger,
+        private readonly DeadlineReferenceTime $deadlineReferenceTime,
         private readonly ?ContentHasherInterface $contentHasher = null,
     ) {
     }
@@ -82,12 +81,15 @@ class RequestCreator
      * transaction. Withdrawal must be as easy as purchase (Art. 2 Directive
      * (EU) 2023/2673), so there is no separate confirmation step.
      *
+     * The commit files the request: a failure in the events dispatched after it
+     * is logged with the request ID and the result stays a success.
+     *
      * @throws ItemCapacityExceededException
      * @throws NoEligibleItemsException
      */
     public function create(CreateRequestInput $input): CreateRequestResult
     {
-        $order = $this->loadOrderByIncrementId($input->orderIncrementId);
+        $order = $this->loadOrder($input);
         if ($order === null) {
             return CreateRequestResult::silentFailure();
         }
@@ -96,6 +98,7 @@ class RequestCreator
         }
 
         $storeId = (int) $order->getStoreId();
+        $itemReasons = $this->offeredReasons($input->itemReasons, $storeId);
         $eligibilityRequest = $this->requestBuilder->build($order, $storeId);
         $result = $this->eligibilityEngine->evaluate($eligibilityRequest);
         $orderDecision = $result->getOrderDecision();
@@ -103,45 +106,33 @@ class RequestCreator
             return CreateRequestResult::silentFailure();
         }
 
-        // Resolve items: explicit from input, or "all eligible x full qty" default.
-        // Both paths drop Art.16-ineligible items (custom-made 16(c), perishable
-        // 16(d)) so they are never recorded or refunded — the disabled item-selector
-        // row omits them client-side; this is the server-side guarantee.
-        // In full-order mode the client selection is ignored: the request always
-        // covers every returnable item, enforced server-side and not just in the UI.
-        $items = ($input->items !== [] && !$this->selectionModeConfig->isFullOrderMode($storeId))
-            ? $this->filterEligibleItems($input->items, $result->getItemDecisions(), $order)
-            : $this->defaultFullEligibleItems($order, $result->getItemDecisions());
-
-        if ($items === []) {
-            throw new NoEligibleItemsException();
-        }
-
-        // Seal exclusion (exclude-only): drop any selected line whose sealed subject
-        // was declared opened. The client removes broken-seal items from its own
-        // selection, so the server enforces the exclusion for any broken-declared
-        // line that still reaches it, without demanding an answer for every sealed
-        // line. The sealed-item->line mapping is selection-based, matching the
-        // storefront's data-bundle-parent-id wiring.
-        $selectedLineIds = [];
-        foreach (array_keys($items) as $oid) {
-            $selectedLineIds[(int) $oid] = true;
-        }
-        $sealSubjects = $this->sealSubjects->resolve($order, $selectedLineIds);
-        foreach ($this->sealReducer->excludedLineItemIds($sealSubjects, $input->sealAnswers, $selectedLineIds, false) as $lineId) {
-            unset($items[$lineId]);
-        }
+        $items = $this->selectionFilter->apply($order, $input->items, $input->sealAnswers, $result);
         if ($items === []) {
             throw new NoEligibleItemsException();
         }
 
         $ts = time();
         $now = $this->dateTime->gmtDate(null, $ts);
+        $linkRequestedAt = $this->deadlineReferenceTime->forOrder((int) $order->getEntityId())
+            ?->setTimezone(new \DateTimeZone('UTC'))
+            ->format('Y-m-d H:i:s');
 
         $connection = $this->resource->getConnection();
         $connection->beginTransaction();
         try {
             $this->guard->assertCapacity($order, $items, null);
+
+            // Decide again under the order lock: a start of performance reported
+            // while the request was being prepared can exclude a digital line.
+            $lockedDecisions = $this->eligibilityEngine
+                ->evaluate($this->requestBuilder->build($order, $storeId))
+                ->getItemDecisions();
+            foreach (array_keys($items) as $oid) {
+                $decision = $lockedDecisions[(int) $oid] ?? null;
+                if ($decision !== null && !$decision->isEligible()) {
+                    throw new NoEligibleItemsException();
+                }
+            }
 
             // Units already spoken for by other active requests, read under the
             // same lock assertCapacity took. The refund calculator needs them to
@@ -165,10 +156,9 @@ class RequestCreator
             $isPartial = $breakdown->isFullReturn() ? 0 : 1;
 
             // Aggregate per-item reasons into a single request-level summary so receipt
-            // (PDF/email) keeps working without per-item awareness. Falls back to the
-            // legacy reasonText if no per-item data was supplied.
-            $aggregatedReason = $this->aggregateReasons($input->itemReasons, $storeId)
-                ?? $input->reasonText;
+            // (PDF/email) keeps working without per-item awareness. Free text without a
+            // reason code is never stored, so the input's request-level reasonText is not read.
+            $aggregatedReason = $this->aggregateReasons($itemReasons, $storeId);
 
             // Rome I Art. 6: consumer's habitual residence at contract time — derive
             // from the order's billing address, not the browsing store code.
@@ -207,6 +197,7 @@ class RequestCreator
                 RequestInterface::TAX_REFUND => $combinedTaxRefund > 0 ? $combinedTaxRefund : null,
                 RequestInterface::TOTAL_REFUND => $breakdown->getTotal(),
                 RequestInterface::SUBMITTED_AT => $now,
+                RequestInterface::LINK_REQUESTED_AT => $linkRequestedAt,
                 // The end of the withdrawal period as it stood at submission, from the decision that admitted
                 // the request; NULL when the period has not started or does not apply.
                 RequestInterface::PERIOD_END_AT => $orderDecision->getPeriodEnd()
@@ -242,7 +233,7 @@ class RequestCreator
                 $exclusionBasis = $decision !== null && !$decision->isEligible()
                     ? $decision->getExclusionBasis()
                     : null;
-                $reason = $input->itemReasons[$line->orderItemId] ?? null;
+                $reason = $itemReasons[$line->orderItemId] ?? null;
                 $connection->insert($this->resource->getTableName(self::TABLE_ITEM), [
                     ItemInterface::REQUEST_ID => $requestId,
                     ItemInterface::ORDER_ITEM_ID => $line->orderItemId,
@@ -284,56 +275,80 @@ class RequestCreator
             );
 
             $connection->commit();
-
-            $this->eventManager->dispatch('mageme_eu_withdrawal_audit_eligibility_evaluated', [
-                'request_id'  => $requestId,
-                'decision'    => EligibilityEngine::summarizeDecision(
-                    $result->getOrderDecision(),
-                    $result->getItemDecisions(),
-                ),
-                'rules_fired' => EligibilityEngine::collectFiredRules(
-                    $result->getOrderDecision(),
-                    $result->getItemDecisions(),
-                ),
-            ]);
-
-            $this->eventManager->dispatch('mageme_eu_withdrawal_audit_request_submitted', [
-                'request_id'    => $requestId,
-                'order_id'      => (int) $order->getEntityId(),
-                'item_count'    => count($items),
-                // Use the BCP-47 locale resolved from the order's store view (same
-                // value persisted to mm_eu_withdrawal_request.locale above), not the
-                // raw browsing store-view code which can be "default".
-                'locale'        => $resolvedLocale,
-                'jurisdiction'  => $resolvedJurisdiction,
-                'referrer_host' => $input->referrerHost,
-                'customer_hash' => hash('sha256', strtolower(trim($input->customerEmail))),
-                'ip'            => $input->ip,
-                'user_agent'    => $input->userAgent,
-            ]);
-
-            // Drives the receipt-send queue, eligibility-snapshot persistence and
-            // the merchant new-request alert (see etc/events.xml observers).
-            $this->eventManager->dispatch('mageme_eu_withdrawal_request_create_after', [
-                'eligibility_result' => $result,
-                'request_id'         => $requestId,
-                'content_hash'       => $hash,
-                'order_id'           => (int) $order->getEntityId(),
-                'order_increment_id' => (string) $order->getIncrementId(),
-                'order_items'        => $order->getItems() ?? [],
-                'request_item_map'   => $requestItemMap,
-                'submitted_at'       => new \DateTimeImmutable('@' . $ts),
-            ]);
-
-            return CreateRequestResult::success(
-                requestId: $requestId,
-                itemIds: $itemIds,
-                breakdown: $breakdown,
-                storeId: $storeId,
-            );
         } catch (\Throwable $e) {
             $connection->rollBack();
             throw $e;
+        }
+
+        $this->dispatchAfterCommit($requestId, 'mageme_eu_withdrawal_audit_eligibility_evaluated', [
+            'request_id'  => $requestId,
+            'decision'    => EligibilityEngine::summarizeDecision(
+                $result->getOrderDecision(),
+                $result->getItemDecisions(),
+            ),
+            'rules_fired' => EligibilityEngine::collectFiredRules(
+                $result->getOrderDecision(),
+                $result->getItemDecisions(),
+            ),
+        ]);
+
+        $this->dispatchAfterCommit($requestId, 'mageme_eu_withdrawal_audit_request_submitted', [
+            'request_id'    => $requestId,
+            'order_id'      => (int) $order->getEntityId(),
+            'item_count'    => count($items),
+            // Use the BCP-47 locale resolved from the order's store view (same
+            // value persisted to mm_eu_withdrawal_request.locale above), not the
+            // raw browsing store-view code which can be "default".
+            'locale'        => $resolvedLocale,
+            'jurisdiction'  => $resolvedJurisdiction,
+            'referrer_host' => $input->referrerHost,
+            'customer_hash' => hash('sha256', strtolower(trim($input->customerEmail))),
+            'ip'            => $input->ip,
+            'user_agent'    => $input->userAgent,
+            'link_requested_at' => $linkRequestedAt,
+        ]);
+
+        // Drives the receipt-send queue, eligibility-snapshot persistence and
+        // the merchant new-request alert (see etc/events.xml observers).
+        $this->dispatchAfterCommit($requestId, 'mageme_eu_withdrawal_request_create_after', [
+            'eligibility_result' => $result,
+            'request_id'         => $requestId,
+            'content_hash'       => $hash,
+            'order_id'           => (int) $order->getEntityId(),
+            'order_increment_id' => (string) $order->getIncrementId(),
+            'order_items'        => $order->getItems() ?? [],
+            'request_item_map'   => $requestItemMap,
+            'submitted_at'       => new \DateTimeImmutable('@' . $ts),
+            'extension_data'     => $input->extensionData,
+        ]);
+
+        return CreateRequestResult::success(
+            requestId: $requestId,
+            itemIds: $itemIds,
+            breakdown: $breakdown,
+            storeId: $storeId,
+            orderEntityId: (int) $order->getEntityId(),
+            locale: $resolvedLocale,
+        );
+    }
+
+    /**
+     * Dispatch an event after the request is committed; a failure is logged with the request ID and goes no further.
+     *
+     * @param int $requestId
+     * @param string $eventName
+     * @param array<string, mixed> $data
+     * @return void
+     */
+    private function dispatchAfterCommit(int $requestId, string $eventName, array $data): void
+    {
+        try {
+            $this->eventManager->dispatch($eventName, $data);
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                sprintf('EUWithdrawal: %s failed after request %d was filed: %s', $eventName, $requestId, $e->getMessage()),
+                ['exception' => $e],
+            );
         }
     }
 
@@ -363,14 +378,38 @@ class RequestCreator
     }
 
     /**
-     * Load order by increment id.
+     * Load the order the request is for. The same increment ID can belong to several orders (store views of one
+     * website, or of several websites), so the order is chosen by who asks, among the orders of the current website:
+     * - a guest bound to an order, or a customer whose caller resolved the order, by its entity ID gets that order,
+     *   when the number fits (create() still checks that the requester owns it);
+     * - any other guest gets the order placed with the given email, when there is exactly one;
+     * - any other signed-in customer gets their own order of that number, when they own exactly one.
+     * Several candidates are never told apart: the answer is no order.
      *
-     * @param string $incrementId
+     * @param CreateRequestInput $input
      * @return ?OrderInterface
      */
-    private function loadOrderByIncrementId(string $incrementId): ?OrderInterface
+    private function loadOrder(CreateRequestInput $input): ?OrderInterface
     {
-        return $this->orderLookup->find($incrementId);
+        $incrementId = $input->orderIncrementId;
+        $isCustomer = $input->customerId !== null && $input->customerId > 0;
+        if ($input->orderEntityId !== null) {
+            try {
+                return $this->orderLookup->findByEntityIdInCurrentWebsite($input->orderEntityId, $incrementId);
+            } catch (NoSuchEntityException) {
+                return null;
+            }
+        }
+
+        $own = array_values(array_filter(
+            $this->orderLookup->findAllInCurrentWebsite(
+                $incrementId,
+                OrderLookupByIncrementId::MAX_MATCHES,
+                $isCustomer ? $input->customerId : null,
+            ),
+            fn (OrderInterface $order): bool => $this->isOwnedBy($order, $input),
+        ));
+        return count($own) === 1 ? $own[0] : null;
     }
 
     /**
@@ -423,74 +462,33 @@ class RequestCreator
     }
 
     /**
-     * Keep only explicitly-selected items that are (a) a current returnable unit
-     * for this order and (b) not Art.16-denied. Intersecting the submitted oids
-     * with the resolver's returnable set rejects any oid the form never offered
-     * — a bundle parent in per-component mode, a bundle child in whole-bundle
-     * mode, or an injected oid — which would otherwise double-refund the goods.
+     * Keeps the reason codes the order's store offers. Free text is kept only with "Other", which
+     * the order's store offers only when it is enabled there; a line left without a code is dropped.
      *
-     * @param array<int, int> $items order_item_id => qty
-     * @param array<int, \MageMe\EUWithdrawal\Api\Data\EligibilityDecisionInterface> $decisions
-     * @return array<int, int>
+     * @param array<int, array{code: ?string, text: ?string}> $itemReasons
+     * @return array<int, array{code: ?string, text: ?string}>
      */
-    private function filterEligibleItems(array $items, array $decisions, OrderInterface $order): array
+    private function offeredReasons(array $itemReasons, int $storeId): array
     {
-        $allowed = [];
-        foreach ($this->returnableItems->resolve($order) as $oi) {
-            $allowed[(int) $oi->getItemId()] = true;
-        }
-
+        $allowed = $this->reasonsConfig->getAllowedCodes($storeId);
         $out = [];
-        foreach ($items as $oid => $qty) {
-            if (!isset($allowed[(int) $oid])) {
+        foreach ($itemReasons as $orderItemId => $reason) {
+            $code = $reason['code'] ?? null;
+            if ($code === null || !isset($allowed[$code])) {
                 continue;
             }
-            $decision = $decisions[(int) $oid] ?? null;
-            if ($decision !== null && !$decision->isEligible()) {
-                continue;
-            }
-            $out[$oid] = $qty;
+            $text = $code === ReasonsConfigReader::RESERVED_CODE_OTHER ? ($reason['text'] ?? null) : null;
+            $out[$orderItemId] = ['code' => $code, 'text' => $text];
         }
         return $out;
     }
 
     /**
-     * Full-order mode: every unit the consumer still holds, per eligible line.
-     * "Still holds" excludes units cancelled before invoice, refunded by a native
-     * credit memo, or already claimed by another active request — requesting the
-     * raw ordered qty would exceed capacity and dead-lock full-order mode on any
-     * order that has ever had one unit cancelled or refunded.
-     *
-     * @param array<int, \MageMe\EUWithdrawal\Api\Data\EligibilityDecisionInterface> $decisions
-     * @return array<int, int>
-     */
-    private function defaultFullEligibleItems(OrderInterface $order, array $decisions): array
-    {
-        $held = $this->guard->getActiveHolds($order, null);
-        $items = [];
-        foreach ($this->returnableItems->resolve($order) as $oi) {
-            $oid = (int) $oi->getItemId();
-            $d = $decisions[$oid] ?? null;
-            if ($d !== null && !$d->isEligible()) {
-                continue;
-            }
-            $returnable = (int) ((float) $oi->getQtyOrdered()
-                - (float) ($oi->getQtyCanceled() ?? 0.0)
-                - $this->refundedQty->refundedQty($order, $oi))
-                - (int) ($held[$oid] ?? 0);
-            if ($returnable > 0) {
-                $items[$oid] = $returnable;
-            }
-        }
-        return $items;
-    }
-
-    /**
      * Aggregate distinct per-item reasons into a single request.reason_text line so the
      * receipt template (which reads request-level reason) keeps showing something useful.
-     * Returns null when no item carries a reason — caller falls back to legacy reasonText.
+     * Returns null when no item carries a reason.
      *
-     * @param array<int, array{code: ?string, text: ?string}> $itemReasons
+     * @param array<int, array{code: ?string, text: ?string}> $itemReasons as filtered by offeredReasons()
      */
     private function aggregateReasons(array $itemReasons, int $storeId): ?string
     {
@@ -506,8 +504,6 @@ class RequestCreator
                 $label = ($text !== null && trim($text) !== '')
                     ? trim($text)
                     : $this->reasonsConfig->resolveLabel(ReasonsConfigReader::RESERVED_CODE_OTHER, $storeId);
-            } elseif ($text !== null && trim($text) !== '') {
-                $label = trim($text);
             }
             if ($label !== null && !in_array($label, $parts, true)) {
                 $parts[] = $label;

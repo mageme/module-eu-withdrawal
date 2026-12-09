@@ -123,7 +123,7 @@
                 <label translate="true">Items</label>
             </settings>
         </column>
-        <column name="items_refund_total" class="Magento\Sales\Ui\Component\Listing\Column\Price" sortOrder="90">
+        <column name="items_refund_total" class="Magento\Sales\Ui\Component\Listing\Column\PurchasedPrice" sortOrder="90">
             <settings>
                 <filter>textRange</filter>
                 <dataType>text</dataType>

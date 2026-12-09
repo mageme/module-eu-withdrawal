@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Model\ResourceModel;
 
 use MageMe\EUWithdrawal\Api\Data\RequestInterface;
+use MageMe\EUWithdrawal\Model\Receipt\ReceiptAutoSendWindow;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\Config\ConfigOptionsListConstants;
 use Magento\Framework\DB\Select;
@@ -33,6 +34,12 @@ class Request extends AbstractDb
      */
     public const REFUND_OUTCOME_GRACE_SECONDS = 3600;
 
+    /**
+     * How long a receipt may stay pending, never attempted, before the receipt retry runner queues it again; also the
+     * least time between two such queuings of one receipt while no consumer sends it.
+     */
+    public const PENDING_RECEIPT_REPUBLISH_SECONDS = 900;
+
     public const LEASE_HOLDER_AUTO = 'auto';
     public const LEASE_HOLDER_ADMIN = 'admin';
 
@@ -47,6 +54,7 @@ class Request extends AbstractDb
 
     private const TABLE_CREDITMEMO = 'sales_creditmemo';
     private const TABLE_CREDITMEMO_ITEM = 'sales_creditmemo_item';
+    private const TABLE_STORE = 'store';
 
     /**
      * No refund holds the request and none left it with an unknown outcome.
@@ -751,6 +759,108 @@ class Request extends AbstractDb
                 ->where(RequestInterface::REFUND_CREDITMEMO_ID . ' = ?', $creditmemoId)
                 ->limit(1),
         ) !== false;
+    }
+
+    /**
+     * Receipts of denied and cancelled requests that never went out are queued: the receipt is due for every
+     * request, whatever its status. A request older than the auto-send window (ReceiptAutoSendWindow) is left as it is.
+     *
+     * @return int number of requests queued again
+     */
+    public function requeueUnsentReceiptsOfClosedRequests(): int
+    {
+        return $this->getConnection()->update(
+            $this->getMainTable(),
+            [
+                RequestInterface::RECEIPT_STATUS       => 'failed_retry',
+                RequestInterface::RECEIPT_NEXT_SEND_AT => gmdate('Y-m-d H:i:s'),
+            ],
+            [
+                RequestInterface::STATUS . ' IN (?)'         => [RequestInterface::STATUS_DENIED, RequestInterface::STATUS_CANCELLED],
+                RequestInterface::RECEIPT_STATUS . ' IN (?)' => ['pending', 'failed_retry'],
+                RequestInterface::SUBMITTED_AT . ' > ?'      => ReceiptAutoSendWindow::oldestSubmittedAt(time()),
+            ],
+        );
+    }
+
+    /**
+     * Take the receipts still pending and never attempted whose queue message may be lost: submitted at or before
+     * $submittedBefore and never taken, or due again ($now) since they were last taken or resent. Each one taken gets
+     * $republishAt as its next due time, so a receipt is taken at most once per window while no consumer sends it.
+     * A request submitted at or before $submittedAfter and an anonymised request are never taken. Call it inside a transaction: the rows stay
+     * locked until the commit.
+     *
+     * @param string $now UTC, Y-m-d H:i:s
+     * @param string $submittedBefore UTC, Y-m-d H:i:s
+     * @param string $submittedAfter UTC, Y-m-d H:i:s
+     * @param string $republishAt UTC, Y-m-d H:i:s
+     * @param int $limit
+     * @return list<int> request IDs taken
+     */
+    public function claimStalePendingReceipts(string $now, string $submittedBefore, string $submittedAfter, string $republishAt, int $limit): array
+    {
+        $connection = $this->getConnection();
+        $ids = array_map('intval', (array) $connection->fetchCol(
+            $connection->select()
+                ->from($this->getMainTable(), [$this->getIdFieldName()])
+                ->where(RequestInterface::RECEIPT_STATUS . ' = ?', 'pending')
+                ->where(RequestInterface::RECEIPT_SEND_ATTEMPTS . ' = ?', 0)
+                ->where(
+                    sprintf('(%s > ? OR %s = 1)', RequestInterface::SUBMITTED_AT, RequestInterface::RECEIPT_RESEND_REQUESTED),
+                    $submittedAfter,
+                )
+                ->where(RequestInterface::STATUS . ' != ?', RequestInterface::STATUS_ANONYMISED)
+                ->where(sprintf(
+                    '(%s IS NULL AND %s) OR %s',
+                    RequestInterface::RECEIPT_NEXT_SEND_AT,
+                    $connection->quoteInto(RequestInterface::SUBMITTED_AT . ' <= ?', $submittedBefore),
+                    $connection->quoteInto(RequestInterface::RECEIPT_NEXT_SEND_AT . ' <= ?', $now),
+                ))
+                ->limit($limit)
+                ->forUpdate(true),
+        ));
+        if ($ids !== []) {
+            $connection->update(
+                $this->getMainTable(),
+                [RequestInterface::RECEIPT_NEXT_SEND_AT => $republishAt],
+                [$this->getIdFieldName() . ' IN (?)' => $ids],
+            );
+        }
+        return $ids;
+    }
+
+    /**
+     * Move the requests of one store view to another.
+     *
+     * @param int $fromStoreId
+     * @param int $toStoreId
+     * @return int number of requests moved
+     */
+    public function moveStore(int $fromStoreId, int $toStoreId): int
+    {
+        return $this->getConnection()->update(
+            $this->getMainTable(),
+            [RequestInterface::STORE_ID => $toStoreId],
+            [RequestInterface::STORE_ID . ' = ?' => $fromStoreId],
+        );
+    }
+
+    /**
+     * Store view ids that requests still carry although the store view no longer exists.
+     *
+     * @return int[]
+     */
+    public function findMissingStoreIds(): array
+    {
+        $connection = $this->getConnection();
+        $existing = $connection->select()->from($this->getTable(self::TABLE_STORE), ['store_id']);
+
+        return array_map('intval', $connection->fetchCol(
+            $connection->select()
+                ->distinct()
+                ->from($this->getMainTable(), [RequestInterface::STORE_ID])
+                ->where(RequestInterface::STORE_ID . ' NOT IN (?)', $existing),
+        ));
     }
 
     /**

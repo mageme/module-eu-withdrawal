@@ -56,8 +56,9 @@
                     <label>Offer Withdrawal For Countries</label>
                     <source_model>Magento\Directory\Model\Config\Source\Country</source_model>
                     <can_be_empty>1</can_be_empty>
+                    <backend_model>MageMe\EUWithdrawal\Model\Config\Backend\CountryScopeCountries</backend_model>
                     <frontend_model>MageMe\Core\Block\Adminhtml\System\Config\Form\Field\Multiselect</frontend_model>
-                    <comment><![CDATA[Preselected: EU-27 plus EEA (Norway, Iceland, Liechtenstein). Add the United Kingdom manually if you target UK consumers (separate national regime with a comparable 14-day right). If you clear this list, the restriction has no effect and the flow stays available to every customer.]]></comment>
+                    <comment><![CDATA[Preselected: EU-27 plus EEA (Norway, Iceland, Liechtenstein). Add the United Kingdom manually if you target UK consumers (separate national regime with a comparable 14-day right). While Restrict by Country is on, select at least one country.]]></comment>
                     <depends>
                         <field id="country_scope_enabled">1</field>
                     </depends>
@@ -95,7 +96,7 @@
                 <field id="display_in_checkout" translate="label" type="select" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Display In Checkout</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Off = block hidden but display events still recorded server-side via predispatch fallback. Use only for sandbox testing. Default: on.</comment>
+                    <comment>Off = block hidden and no display event is recorded. Use only for sandbox testing. Default: on.</comment>
                 </field>
             </group>
 
@@ -136,7 +137,7 @@
                         <label>Detection Strategies</label>
                         <source_model>MageMe\EUWithdrawal\Model\Config\Source\DigitalDetectionStrategy</source_model>
                         <frontend_model>MageMe\Core\Block\Adminhtml\System\Config\Form\Field\Multiselect</frontend_model>
-                        <comment><![CDATA[Which product-type heuristics trigger the digital-content waiver gate. Downloadable + virtual are safe defaults; bundle_contains_digital inspects bundle children; custom_attribute reads the EAV flag configured below.]]></comment>
+                        <comment><![CDATA[Which products count as digital content. Of these, only downloadable products (also as a configurable variant) and products with Start of Performance Reported by Integration set to Yes get the waiver step. bundle_contains_digital inspects bundle children; custom_attribute reads the EAV flag configured below.]]></comment>
                     </field>
                     <field id="custom_attribute_code" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
                         <label>Custom Attribute Code</label>
@@ -183,42 +184,27 @@
                     <comment><![CDATA[When on, carts that contain a detected digital item render the 2-checkbox waiver step at checkout. Has no effect unless <em>Eligibility Rules → Detection → Enable Digital Content Detection</em> is also on.]]></comment>
                 </field>
 
-                <field id="virtual_timer_enabled" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
-                    <label>Mark Virtual-Only Items as Performance-Started on Confirmation</label>
-                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment><![CDATA[Virtual products have no download trigger. When on, the waiver confirmation email's dispatch counts as performance-start for virtual-only items.]]></comment>
-                    <depends><field id="enabled">1</field></depends>
-                </field>
-
                 <field id="enforce_on_api" translate="label comment" type="select" sortOrder="25" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Enforce Waiver on API / Headless Orders</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment><![CDATA[When on (default), digital-content orders placed via the REST/GraphQL API are blocked unless a genuine waiver consent record exists for each digital item — the same protection the storefront enforces. Turn this off only if you collect the Art. 16(m) consent through your own headless integration and write it via the waiver-event API; the storefront waiver step is unaffected either way.]]></comment>
+                    <comment><![CDATA[When on (default), orders with digital items placed through the REST or GraphQL API are refused until the customer has accepted the waiver for each digital item, on the storefront waiver step or through the waiver API (the API is in EU Withdrawal Pro). The Luma checkout also places its orders through the REST API, so turning this off removes the check there too.]]></comment>
                     <depends><field id="enabled">1</field></depends>
                 </field>
 
                 <group id="email" translate="label comment" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Confirmation Email (Art. 11a(4))</label>
                     <comment><![CDATA[Durable-medium copy of the customer's Art. 16(m) waiver, sent immediately after checkout when a digital item is in cart. Required by Art. 11a(4) Directive 2011/83/EU — keeps a tamper-evident record of the legal text the customer accepted.]]></comment>
-                    <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
-                        <label>Enabled</label>
-                        <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                        <comment>Disable only if you deliver the durable-medium confirmation through a different channel.</comment>
-                    </field>
                     <field id="template" translate="label" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                         <label>Email Template</label>
                         <source_model>Magento\Config\Model\Config\Source\Email\Template</source_model>
-                        <depends><field id="enabled">1</field></depends>
                     </field>
                     <field id="identity" translate="label" type="select" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
                         <label>Email Identity</label>
                         <source_model>Magento\Config\Model\Config\Source\Email\Identity</source_model>
-                        <depends><field id="enabled">1</field></depends>
                     </field>
                     <field id="bcc_merchant" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
                         <label>BCC Merchant</label>
                         <comment>Optional. Comma-separated. Blind-copies the waiver-confirmation email to a merchant audit address. Leave blank to skip.</comment>
-                        <depends><field id="enabled">1</field></depends>
                     </field>
                 </group>
 
@@ -375,7 +361,7 @@
                     </field>
                     <field id="return_policy_url" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                         <label>Return Policy URL</label>
-                        <comment>Optional link rendered next to the shipping notice ("View return policy"). Accepts absolute URLs or relative paths like "return-policy".</comment>
+                        <comment>Optional link rendered next to the shipping notice ("View Return Policy"). Accepts absolute URLs or relative paths like "return-policy".</comment>
                     </field>
                 </group>
             </group>
@@ -653,6 +639,52 @@
                         <label>FAQ Page URL</label>
                         <comment>Shown as the "FAQs" link in the footer of every customer email. Full address including https://. Leave blank to hide the link.</comment>
                         <validate>validate-url</validate>
+                    </field>
+                </group>
+            </group>
+
+            <group id="headless" translate="label comment" sortOrder="85" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Headless Storefront</label>
+                <comment>For stores with their own frontend instead of the Magento storefront pages. Links in customer emails go to the addresses set here. Leave a field empty to keep the Magento page.</comment>
+                <field id="withdrawal_page_url" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Withdrawal Page URL</label>
+                    <comment>Your withdrawal page, including https://, for example https://shop.example.com/withdraw?o={order_number}&amp;t={token}. Placeholders: {order_number}, {token} (one-click sign-in token, empty when there is none).</comment>
+                    <validate>validate-url</validate>
+                    <backend_model>MageMe\EUWithdrawal\Model\Config\Backend\HeadlessUrlTemplate</backend_model>
+                </field>
+                <field id="receipt_verify_url" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Receipt Verification URL</label>
+                    <comment>Your receipt verification page, including https://. Used for the verification button in the withdrawal receipt email. Placeholders: {request_id}, {hash}.</comment>
+                    <validate>validate-url</validate>
+                    <backend_model>MageMe\EUWithdrawal\Model\Config\Backend\HeadlessUrlTemplate</backend_model>
+                </field>
+                <field id="order_view_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Order View URL</label>
+                    <comment>Your order page for signed-in customers, including https://. Used for the order links in withdrawal and waiver confirmation emails sent to account holders. Placeholders: {order_id}, {order_number}.</comment>
+                    <validate>validate-url</validate>
+                    <backend_model>MageMe\EUWithdrawal\Model\Config\Backend\HeadlessUrlTemplate</backend_model>
+                </field>
+            </group>
+
+            <group id="developer" translate="label" sortOrder="90" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Developer</label>
+                <group id="network" translate="label" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Network</label>
+                    <field id="proxy_provider" translate="label comment" type="select" sortOrder="5" showInDefault="1" showInWebsite="0" showInStore="0">
+                        <label>Proxy Provider</label>
+                        <comment>The CDN or proxy service in front of your store. Custom trusts only the proxies listed in Trusted Proxies. Until the EU Withdrawal settings are first saved, the choice made for MageMe Core applies.</comment>
+                        <source_model>MageMe\Core\Model\Config\Source\ProxyProvider</source_model>
+                        <backend_model>MageMe\Core\Model\Config\Backend\ProxyProvider</backend_model>
+                        <config_path>mageme_eu_withdrawal/general/proxy_provider</config_path>
+                    </field>
+                    <field id="trusted_proxies" translate="label comment" type="textarea" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                        <label>Trusted Proxies</label>
+                        <comment>IP addresses or CIDR ranges of your own proxies or load balancers, one per line. With Cloudflare or Fastly, fill this in only if your own proxy stands between the provider and the store.</comment>
+                        <backend_model>MageMe\Core\Model\Config\Backend\TrustedProxies</backend_model>
+                        <config_path>mageme_eu_withdrawal/general/trusted_proxies</config_path>
+                        <depends>
+                            <field id="proxy_provider" negative="1">none</field>
+                        </depends>
                     </field>
                 </group>
             </group>

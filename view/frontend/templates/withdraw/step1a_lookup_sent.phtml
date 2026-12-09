@@ -1,0 +1,53 @@
+<?php
+/**
+ * Copyright © MageMe. All rights reserved.
+ * See LICENSE for license terms, or https://mageme.com/license.
+ */
+/** @var \MageMe\EUWithdrawal\Block\Withdraw\FindOrderForm $block */
+/** @var \Magento\Framework\Escaper $escaper */
+
+$svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="1" fill="currentColor" stroke="none"/></svg>';
+?>
+<section class="mm-eu-w-step1a">
+    <div class="mm-eu-w-card mm-eu-w-card--centered">
+        <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Check Your Inbox')) ?></h2>
+        <div role="status" class="mm-eu-w-lookup-sent">
+            <p>
+                <?= $escaper->escapeHtml(
+                    __('If the order number and email match an order, we have sent a link to that address.')
+                ) ?>
+            </p>
+            <p>
+                <?= $escaper->escapeHtml(
+                    __('Open the link to continue your withdrawal. The link is valid for 24 hours.')
+                ) ?>
+            </p>
+            <p>
+                <?= /* @noEscape */ strtr($escaper->escapeHtml(__(
+                    'No email after a few minutes? Check the spam folder and the address you typed, or %1contact us%2.'
+                )), [
+                    '%1' => '<a href="' . $escaper->escapeUrl($block->getSupportUrl()) . '">',
+                    '%2' => '</a>',
+                ]) ?>
+            </p>
+        </div>
+        <a class="mm-eu-w-btn mm-eu-w-btn--outlined mm-eu-w-btn--block"
+           href="<?= $escaper->escapeUrl($block->getUrl('withdraw-contract')) ?>">
+            <?= $escaper->escapeHtml(__('Try Again')) ?>
+        </a>
+    </div>
+    <div class="mm-eu-w-banner mm-eu-w-banner--info">
+        <span class="mm-eu-w-banner-icon" aria-hidden="true"><?= /* @noEscape */ $svgInfo ?></span>
+        <span class="mm-eu-w-banner-text">
+            <?= $escaper->escapeHtml(__('You have %1 days from the day you received your order to withdraw from the contract without giving a reason.', $block->getWithdrawalPeriodDays())) ?>
+        </span>
+    </div>
+    <div class="mm-eu-w-help-footer">
+        <span class="mm-eu-w-help-prompt">
+            <?= $escaper->escapeHtml(__('Need help finding your order?')) ?>
+        </span>
+        <a class="mm-eu-w-help-link" href="<?= $escaper->escapeUrl($block->getSupportUrl()) ?>">
+            <?= $escaper->escapeHtml(__('Contact Support')) ?>
+        </a>
+    </div>
+</section>

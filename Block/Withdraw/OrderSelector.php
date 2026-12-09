@@ -8,21 +8,24 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Block\Withdraw;
 
 use MageMe\EUWithdrawal\Model\Customer\OrderWithdrawalBadgeService;
+use MageMe\EUWithdrawal\Model\Frontend\Dto\EligibleOrderSummary;
 use MageMe\EUWithdrawal\Model\Frontend\Dto\EligibleOrdersPage;
+use MageMe\EUWithdrawal\Model\Frontend\EligibleOrderSummaryBuilder;
 use MageMe\EUWithdrawal\Model\Frontend\EligibleOrdersProvider;
 use MageMe\EUWithdrawal\Model\Frontend\PeriodDaysConfigReader;
-use MageMe\EUWithdrawal\Model\Period\DeliveryDateResolver;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
 use Magento\Framework\View\Element\Template;
 use Magento\Framework\View\Element\Template\Context;
 use Magento\Sales\Api\Data\OrderInterface;
-use Magento\Sales\Api\Data\OrderItemInterface;
 
 class OrderSelector extends Template
 {
     private ?EligibleOrdersPage $page = null;
+
+    /** @var array<int, EligibleOrderSummary> keyed by spl_object_id of the order */
+    private array $summaries = [];
 
     /**
      * Constructor.
@@ -31,7 +34,7 @@ class OrderSelector extends Template
      * @param CustomerSession $customerSession
      * @param EligibleOrdersProvider $eligibleOrders
      * @param ProductThumbnail $thumbnail
-     * @param DeliveryDateResolver $deliveryDate
+     * @param EligibleOrderSummaryBuilder $summaryBuilder
      * @param TimezoneInterface $timezone
      * @param PriceCurrencyInterface $priceCurrency
      * @param OrderWithdrawalBadgeService $badgeService
@@ -43,7 +46,7 @@ class OrderSelector extends Template
         private readonly CustomerSession $customerSession,
         private readonly EligibleOrdersProvider $eligibleOrders,
         private readonly ProductThumbnail $thumbnail,
-        private readonly DeliveryDateResolver $deliveryDate,
+        private readonly EligibleOrderSummaryBuilder $summaryBuilder,
         private readonly TimezoneInterface $timezone,
         private readonly PriceCurrencyInterface $priceCurrency,
         private readonly OrderWithdrawalBadgeService $badgeService,
@@ -132,6 +135,7 @@ class OrderSelector extends Template
         return $this->page = $this->eligibleOrders->forCustomer(
             (int) $this->customerSession->getCustomerId(),
             $this->getShowLimit(),
+            array_map('intval', array_values($this->_storeManager->getWebsite()->getStoreIds())),
         );
     }
 
@@ -147,11 +151,11 @@ class OrderSelector extends Template
      */
     public function getItemThumbnails(OrderInterface $order, int $limit = 3): array
     {
-        $items = $this->orderItems($order);
+        $thumbnails = $this->summary($order)->thumbnails;
         $out = [];
-        foreach (array_slice($items, 0, $limit) as $item) {
+        foreach (array_slice($this->summaryBuilder->lines($order), 0, $limit) as $i => $item) {
             $out[] = [
-                'url' => $this->thumbnail->urlFor($item),
+                'url' => $thumbnails[$i] ?? $this->thumbnail->urlFor($item),
                 'alt' => (string) $item->getName(),
             ];
         }
@@ -166,7 +170,7 @@ class OrderSelector extends Template
      */
     public function getItemCount(OrderInterface $order): int
     {
-        return count($this->orderItems($order));
+        return $this->summary($order)->itemCount;
     }
 
     /**
@@ -189,7 +193,7 @@ class OrderSelector extends Template
      */
     public function formatOrderDate(OrderInterface $order): string
     {
-        $raw = (string) $order->getCreatedAt();
+        $raw = $this->summary($order)->placedAt;
         if ($raw === '') {
             return '';
         }
@@ -209,7 +213,7 @@ class OrderSelector extends Template
      */
     public function formatDeliveryDate(OrderInterface $order): string
     {
-        $raw = $this->deliveryDate->resolve($order);
+        $raw = $this->summary($order)->deliveredAt;
         if ($raw === null) {
             return '';
         }
@@ -229,12 +233,13 @@ class OrderSelector extends Template
      */
     public function formatOrderTotal(OrderInterface $order): string
     {
+        $summary = $this->summary($order);
         return (string) $this->priceCurrency->format(
-            (float) $order->getGrandTotal(),
+            $summary->grandTotal,
             false,
             PriceCurrencyInterface::DEFAULT_PRECISION,
             null,
-            (string) $order->getOrderCurrencyCode(),
+            $summary->currency,
         );
     }
 
@@ -257,7 +262,7 @@ class OrderSelector extends Template
      */
     public function getOrderIncrementId(OrderInterface $order): string
     {
-        return (string) $order->getIncrementId();
+        return $this->summary($order)->orderNumber;
     }
 
     /**
@@ -269,7 +274,7 @@ class OrderSelector extends Template
     public function getStep2Url(OrderInterface $order): string
     {
         return $this->getUrl('withdraw-contract', [
-            '_query' => ['order_id' => (int) $order->getEntityId()],
+            '_query' => ['order_id' => $this->summary($order)->orderEntityId],
         ]);
     }
 
@@ -284,24 +289,17 @@ class OrderSelector extends Template
     }
 
     /**
-     * Returns parent-level items only. For configurable purchases Magento
-     * writes two rows to sales_order_item (the configurable parent + the
-     * simple child with parent_item_id set); the child would render as a
-     * duplicate thumbnail. Dropping rows with a non-null parent_item_id
-     * keeps one visible item per line the customer actually bought.
+     * Row data of an order, built once per render.
      *
-     * @return OrderItemInterface[]
+     * @param OrderInterface $order
+     * @return EligibleOrderSummary
      */
-    private function orderItems(OrderInterface $order): array
+    private function summary(OrderInterface $order): EligibleOrderSummary
     {
-        $items = $order->getItems();
-        if ($items === null) {
-            return [];
+        $key = spl_object_id($order);
+        if (!isset($this->summaries[$key])) {
+            $this->summaries[$key] = $this->summaryBuilder->build($order);
         }
-        $all = is_array($items) ? $items : iterator_to_array($items);
-        return array_values(array_filter(
-            $all,
-            static fn (OrderItemInterface $i): bool => $i->getParentItemId() === null,
-        ));
+        return $this->summaries[$key];
     }
 }

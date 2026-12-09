@@ -7,9 +7,9 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Block\Withdraw;
 
-use MageMe\EUWithdrawal\Api\Data\RequestInterface;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
 use MageMe\EUWithdrawal\Model\Customer\OrderWithdrawalHistoryService;
+use MageMe\EUWithdrawal\Model\Customer\RequestStatusLabels;
 use MageMe\EUWithdrawal\Model\Customer\WithdrawalRequestView;
 use Magento\Framework\View\Element\Template;
 use Magento\Framework\View\Element\Template\Context;
@@ -25,12 +25,14 @@ class ExistingWithdrawals extends Template
      * @param Context $context
      * @param CustomerIdentityFactory $identityFactory
      * @param OrderWithdrawalHistoryService $historyService
+     * @param RequestStatusLabels $statusLabels
      * @param array $data
      */
     public function __construct(
         Context $context,
         private readonly CustomerIdentityFactory $identityFactory,
         private readonly OrderWithdrawalHistoryService $historyService,
+        private readonly RequestStatusLabels $statusLabels,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -89,14 +91,7 @@ class ExistingWithdrawals extends Template
      */
     public function getStatusLabel(string $status): string
     {
-        return match ($status) {
-            RequestInterface::STATUS_PENDING       => (string) __('In progress'),
-            RequestInterface::STATUS_APPROVED        => (string) __('Approved'),
-            RequestInterface::STATUS_DENIED          => (string) __('Denied'),
-            RequestInterface::STATUS_CANCELLED       => (string) __('Cancelled'),
-            RequestInterface::STATUS_ANONYMISED      => (string) __('Anonymised'),
-            default                                  => $status,
-        };
+        return $this->statusLabels->label($status);
     }
 
     /**

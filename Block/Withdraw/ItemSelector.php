@@ -7,16 +7,12 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Block\Withdraw;
 
-use MageMe\EUWithdrawal\Api\EligibilityEngineInterface;
-use MageMe\EUWithdrawal\Api\Seal\SealKindResolverInterface;
-use MageMe\EUWithdrawal\Exception\NoDeliveryInfoException;
-use MageMe\EUWithdrawal\Model\EligibilityRequestBuilder;
+use MageMe\EUWithdrawal\Model\Frontend\FormContext\WithdrawalFormContextProvider;
 use MageMe\EUWithdrawal\Model\Item\ExclusionReason;
 use MageMe\EUWithdrawal\Model\Frontend\ReasonsConfigReader;
 use MageMe\EUWithdrawal\Model\Frontend\TaxDisplayConfig;
 use MageMe\EUWithdrawal\Model\Item\BundleContentsViewAssembler;
 use MageMe\EUWithdrawal\Model\Item\ItemAmountResolver;
-use MageMe\EUWithdrawal\Model\Item\OrderPartialStateCalculator;
 use MageMe\EUWithdrawal\Model\Item\RemainingItemState;
 use MageMe\EUWithdrawal\Model\Item\ReturnGroupBuilder;
 use MageMe\EUWithdrawal\Api\Token\MagicLinkServiceInterface;
@@ -33,8 +29,11 @@ use Magento\Sales\Api\OrderRepositoryInterface;
 
 class ItemSelector extends Template
 {
-    /** @var array<int, RemainingItemState>|null */
-    private ?array $states = null;
+    /**
+     * Layout name of the item selector on the step-2 page.
+     */
+    public const LAYOUT_NAME = 'mageme_eu_withdrawal.form.item_selector';
+
     private ?OrderInterface $resolvedOrder = null;
     private bool $orderResolved = false;
 
@@ -46,17 +45,13 @@ class ItemSelector extends Template
      * @param MagicLinkServiceInterface $magicLinkService
      * @param CustomerSession $customerSession
      * @param OrderRepositoryInterface $orderRepository
-     * @param EligibilityEngineInterface $eligibilityEngine
-     * @param EligibilityRequestBuilder $eligibilityRequestBuilder
-     * @param OrderPartialStateCalculator $stateCalculator
      * @param PriceCurrencyInterface $priceCurrency
      * @param ProductThumbnail $thumbnail
-     * @param ReasonsConfigReader $reasonsConfig
      * @param TaxDisplayConfig $taxDisplay
      * @param ReturnGroupBuilder $returnGroupBuilder
      * @param ItemAmountResolver $itemAmounts
-     * @param SealKindResolverInterface $sealKindResolver
      * @param BundleContentsViewAssembler $bundleContentsView
+     * @param WithdrawalFormContextProvider $formContext
      * @param array $data
      */
     public function __construct(
@@ -65,17 +60,13 @@ class ItemSelector extends Template
         private readonly MagicLinkServiceInterface $magicLinkService,
         private readonly CustomerSession $customerSession,
         private readonly OrderRepositoryInterface $orderRepository,
-        private readonly EligibilityEngineInterface $eligibilityEngine,
-        private readonly EligibilityRequestBuilder $eligibilityRequestBuilder,
-        private readonly OrderPartialStateCalculator $stateCalculator,
         private readonly PriceCurrencyInterface $priceCurrency,
         private readonly ProductThumbnail $thumbnail,
-        private readonly ReasonsConfigReader $reasonsConfig,
         private readonly TaxDisplayConfig $taxDisplay,
         private readonly ReturnGroupBuilder $returnGroupBuilder,
         private readonly ItemAmountResolver $itemAmounts,
-        private readonly SealKindResolverInterface $sealKindResolver,
         private readonly BundleContentsViewAssembler $bundleContentsView,
+        private readonly WithdrawalFormContextProvider $formContext,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -91,7 +82,7 @@ class ItemSelector extends Template
      */
     public function isInclTaxDisplay(): bool
     {
-        return $this->taxDisplay->showsGrossFigures();
+        return $this->taxDisplay->showsGrossFigures($this->getOrderStoreId());
     }
 
     /**
@@ -105,17 +96,7 @@ class ItemSelector extends Template
      */
     public function getUnitDisplayPrice(RemainingItemState $state): float
     {
-        $net = (float) $state->unitDisplayPrice;
-        $oi = $this->getOrderItem((int) $state->orderItemId);
-        if ($oi === null) {
-            return $net;
-        }
-        $ordered = (float) $oi->getQtyOrdered();
-        if ($ordered <= 0.0) {
-            return $net;
-        }
-        $unitTax = round((float) $state->rowTaxAmount / $ordered, 4, PHP_ROUND_HALF_EVEN);
-        return round($net + $unitTax, 4, PHP_ROUND_HALF_EVEN);
+        return $this->formContext->unitPrice($state, $this->getOrderItem((int) $state->orderItemId));
     }
 
     /**
@@ -156,14 +137,7 @@ class ItemSelector extends Template
      */
     public function getDisplaySku(int $orderItemId, string $fallback): string
     {
-        $item = $this->getOrderItem($orderItemId);
-        if ($item === null || $item->getProductType() !== 'bundle') {
-            return $fallback;
-        }
-        $product = $item->getProduct();
-        $sku = $product !== null ? (string) $product->getSku() : '';
-
-        return $sku !== '' ? $sku : $fallback;
+        return $this->formContext->displaySku($this->getOrderItem($orderItemId), $fallback);
     }
 
     /**
@@ -171,30 +145,7 @@ class ItemSelector extends Template
      */
     public function getOrderItemOptions(int $orderItemId): array
     {
-        $item = $this->getOrderItem($orderItemId);
-        if ($item === null) {
-            return [];
-        }
-        $productOptions = $item->getProductOptions();
-        if (!is_array($productOptions)) {
-            return [];
-        }
-        $out = [];
-        // Configurable-product selections (e.g. Size, Color).
-        foreach (($productOptions['attributes_info'] ?? []) as $row) {
-            if (!is_array($row) || !isset($row['label'], $row['value'])) {
-                continue;
-            }
-            $out[] = ['label' => (string) $row['label'], 'value' => (string) $row['value']];
-        }
-        // Custom-option selections (drop-down / text / etc.).
-        foreach (($productOptions['options'] ?? []) as $row) {
-            if (!is_array($row) || !isset($row['label'], $row['value'])) {
-                continue;
-            }
-            $out[] = ['label' => (string) $row['label'], 'value' => (string) $row['value']];
-        }
-        return $out;
+        return $this->formContext->optionRows($this->getOrderItem($orderItemId));
     }
 
     /**
@@ -221,20 +172,8 @@ class ItemSelector extends Template
     /** @return array<int, RemainingItemState>|null */
     public function getStates(): ?array
     {
-        if ($this->states === null) {
-            $order = $this->resolveOrder();
-            if ($order === null) {
-                return null;
-            }
-            try {
-                $eligibilityRequest = $this->eligibilityRequestBuilder->build($order);
-                $result = $this->eligibilityEngine->evaluate($eligibilityRequest);
-                $this->states = $this->stateCalculator->calculate($order, $result, null);
-            } catch (NoDeliveryInfoException) {
-                return null;
-            }
-        }
-        return $this->states;
+        $order = $this->resolveOrder();
+        return $order !== null ? $this->formContext->states($order) : null;
     }
 
     /**
@@ -245,7 +184,7 @@ class ItemSelector extends Template
      */
     public function getExclusionLabel(string $code): string
     {
-        return (string) __(ExclusionReason::getLabel($code));
+        return $this->formContext->exclusionLabel($code);
     }
 
     /**
@@ -260,14 +199,14 @@ class ItemSelector extends Template
     public function getItemStatusBadge(RemainingItemState $state): ?array
     {
         if ($state->alreadyWithdrawnQty >= $state->purchasedQty && $state->purchasedQty > 0) {
-            return ['tone' => 'done', 'label' => (string) __('Fully returned')];
+            return ['tone' => 'done', 'label' => (string) __('Fully Withdrawn')];
         }
         if (!$state->isEligible()) {
             if ($state->exclusionReason === ExclusionReason::ALREADY_WITHDRAWN) {
-                return ['tone' => 'done', 'label' => (string) __('Fully returned')];
+                return ['tone' => 'done', 'label' => (string) __('Fully Withdrawn')];
             }
             if ($state->exclusionReason === ExclusionReason::PENDING_ONLY) {
-                return ['tone' => 'pending', 'label' => (string) __('Return requested')];
+                return ['tone' => 'pending', 'label' => (string) __('Withdrawal Requested')];
             }
             return ['tone' => 'excluded', 'label' => (string) __('Not eligible')];
         }
@@ -294,16 +233,17 @@ class ItemSelector extends Template
      */
     public function getReasonOptions(): array
     {
-        $reasons = $this->reasonsConfig->getReasons();
+        $storeId = $this->getOrderStoreId();
+        $reasons = $this->formContext->reasons($storeId);
         $opts = [];
-        if ($reasons === [] && !$this->reasonsConfig->isOtherEnabled()) {
+        if ($reasons === [] && !$this->formContext->isOtherReasonEnabled($storeId)) {
             return [];
         }
         $opts[] = ['value' => '', 'label' => (string) __('— Select a reason —')];
         foreach ($reasons as $code => $label) {
-            $opts[] = ['value' => $code, 'label' => (string) __($label)];
+            $opts[] = ['value' => $code, 'label' => $label];
         }
-        if ($this->reasonsConfig->isOtherEnabled()) {
+        if ($this->formContext->isOtherReasonEnabled($storeId)) {
             $opts[] = ['value' => ReasonsConfigReader::RESERVED_CODE_OTHER, 'label' => (string) __('Other')];
         }
         return $opts;
@@ -326,7 +266,7 @@ class ItemSelector extends Template
      */
     public function isOtherReasonEnabled(): bool
     {
-        return $this->reasonsConfig->isOtherEnabled();
+        return $this->formContext->isOtherReasonEnabled($this->getOrderStoreId());
     }
 
     /**
@@ -336,19 +276,8 @@ class ItemSelector extends Template
      */
     public function getSealKind(int $orderItemId): ?string
     {
-        $orderItem = $this->getOrderItem($orderItemId);
-        if ($orderItem === null) {
-            return null;
-        }
-        $productId = (int) $orderItem->getProductId();
-        if ($productId <= 0) {
-            return null;
-        }
         $order = $this->resolveOrder();
-        if ($order === null) {
-            return null;
-        }
-        return $this->sealKindResolver->resolve($productId, (int) $order->getStoreId())->questionKind();
+        return $order !== null ? $this->formContext->sealKind($order, $this->getOrderItem($orderItemId)) : null;
     }
 
     /**
@@ -364,33 +293,10 @@ class ItemSelector extends Template
      */
     public function getLineSeal(int $lineOrderItemId): ?array
     {
-        $ownKind = $this->getSealKind($lineOrderItemId);
-        if ($ownKind !== null) {
-            return ['subjectItemId' => $lineOrderItemId, 'kind' => $ownKind];
-        }
-
-        $line = $this->getOrderItem($lineOrderItemId);
         $order = $this->resolveOrder();
-        if ($line === null || $order === null
-            || !in_array($line->getProductType(), ['configurable', 'bundle'], true)) {
-            return null;
-        }
-
-        $storeId = (int) $order->getStoreId();
-        foreach ($order->getAllItems() as $child) {
-            if ((int) ($child->getParentItemId() ?? 0) !== $lineOrderItemId) {
-                continue;
-            }
-            $productId = (int) $child->getProductId();
-            $kind = $productId > 0
-                ? $this->sealKindResolver->resolve($productId, $storeId)->questionKind()
-                : null;
-            if ($kind !== null) {
-                return ['subjectItemId' => (int) $child->getItemId(), 'kind' => $kind];
-            }
-        }
-
-        return null;
+        return $order !== null
+            ? $this->formContext->lineSeal($order, $lineOrderItemId, $this->getOrderItem($lineOrderItemId))
+            : null;
     }
 
     /**
@@ -423,23 +329,8 @@ class ItemSelector extends Template
      */
     public function getBundleContentsPreview(): array
     {
-        $states = $this->getStates();
         $order = $this->resolveOrder();
-        if ($states === null || $order === null) {
-            return [];
-        }
-
-        $out = [];
-        foreach ($states as $state) {
-            if (!$state->isEligible() || $state->remainingQty <= 0) {
-                continue;
-            }
-            $preview = $this->bundleContentsView->previewFor($order, $state);
-            if ($preview !== null) {
-                $out[(int) $state->orderItemId] = $preview;
-            }
-        }
-        return $out;
+        return $order !== null ? $this->formContext->bundleContentsPreview($order) : [];
     }
 
     /**
@@ -522,8 +413,18 @@ class ItemSelector extends Template
     /** Comma-joined selected-option values for an order item (configurable/custom options), or ''. */
     public function getOptionSummary(int $orderItemId): string
     {
-        $opts = $this->getOrderItemOptions($orderItemId);
-        return implode(', ', array_map(static fn (array $o) => $o['value'], $opts));
+        return $this->formContext->optionSummary($this->getOrderItem($orderItemId));
+    }
+
+    /**
+     * Store of the order the page is for; null when there is none, which reads the current store.
+     *
+     * @return ?int
+     */
+    public function getOrderStoreId(): ?int
+    {
+        $order = $this->resolveOrder();
+        return $order !== null ? (int) $order->getStoreId() : null;
     }
 
     /**

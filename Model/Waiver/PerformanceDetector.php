@@ -12,11 +12,12 @@ class PerformanceDetector
     public const TRIGGER_DOWNLOADABLE = 'downloadable_link_purchased';
     public const TRIGGER_VIRTUAL_TIMER = 'virtual_timer_0min';
     public const TRIGGER_BUNDLE       = 'bundle_digital_child';
+    public const TRIGGER_INTEGRATION  = 'integration_reported';
 
     private const ALLOWED = [
         self::TRIGGER_DOWNLOADABLE,
-        self::TRIGGER_VIRTUAL_TIMER,
         self::TRIGGER_BUNDLE,
+        self::TRIGGER_INTEGRATION,
     ];
 
     /**

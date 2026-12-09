@@ -14,7 +14,7 @@ if (!$block->hasWithdrawalRequest()): ?>
         </p>
         <p>
             <a href="<?= $escaper->escapeUrl($block->getWithdrawalLandingUrl()) ?>" class="action secondary">
-                <span><?= $escaper->escapeHtml(__('Start a new withdrawal')) ?></span>
+                <span><?= $escaper->escapeHtml(__('Start a New Withdrawal')) ?></span>
             </a>
         </p>
     </section>
@@ -61,7 +61,7 @@ $adjustment = $block->getOrderAdjustmentRefund();
             </h2>
             <table class="data table table-order-items">
                 <caption class="visually-hidden">
-                    <?= $escaper->escapeHtml(__('Items included in this withdrawal')) ?>
+                    <?= $escaper->escapeHtml(__('Items Included in This Withdrawal')) ?>
                 </caption>
                 <thead>
                     <tr>
@@ -180,7 +180,7 @@ $adjustment = $block->getOrderAdjustmentRefund();
 
     <aside class="mm-eu-w-success-next" aria-labelledby="mm-eu-w-success-next-title">
         <h2 id="mm-eu-w-success-next-title" class="mm-eu-w-success-next-title">
-            <?= $escaper->escapeHtml(__('What happens next')) ?>
+            <?= $escaper->escapeHtml(__('What Happens Next')) ?>
         </h2>
         <ul class="mm-eu-w-success-next-list">
             <li>

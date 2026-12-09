@@ -192,13 +192,13 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
 <?php if ($blockingReason !== null): ?>
         <div class="mm-eu-w-main">
             <div class="mm-eu-w-card">
-                <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Withdrawal not available for this order')) ?></h2>
+                <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Withdrawal Not Available for This Order')) ?></h2>
                 <div class="mm-eu-w-banner mm-eu-w-banner--info">
                     <span class="mm-eu-w-banner-icon" aria-hidden="true"><?= /* @noEscape */ $icon('info', 'mm-eu-w-banner-icon-svg', 20) ?></span>
                     <span class="mm-eu-w-banner-text"><?= $escaper->escapeHtml(__('This order is not eligible for withdrawal.')) ?></span>
                 </div>
                 <div class="mm-eu-w-action-bar">
-                    <a class="mm-eu-w-link mm-eu-w-link--back" href="<?= $escaper->escapeUrl($indexUrl) ?>">← <?= $escaper->escapeHtml(__('Back to order search')) ?></a>
+                    <a class="mm-eu-w-link mm-eu-w-link--back" href="<?= $escaper->escapeUrl($indexUrl) ?>">← <?= $escaper->escapeHtml(__('Back to Order Search')) ?></a>
                 </div>
             </div>
         </div>
@@ -209,13 +209,13 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                 <div class="mm-eu-w-card">
                     <h2 class="mm-eu-w-card-title">
                         <?= $escaper->escapeHtml($isSelectionEditable
-                            ? __('Select items to return')
-                            : __('Items to return')) ?>
+                            ? __('Select Items for Withdrawal')
+                            : __('Items for Withdrawal')) ?>
                     </h2>
                     <p class="mm-eu-w-card-subtitle">
                         <?= $escaper->escapeHtml($isSelectionEditable
-                            ? __('Choose all items or only some of them. Set the return quantity for each item you want to withdraw.')
-                            : __('Review the items included in your return.')) ?>
+                            ? __('Choose all items or only some of them. Set the quantity for each item you want to withdraw.')
+                            : __('Review the items included in your withdrawal.')) ?>
                     </p>
                     <?= $block->getChildHtml('order_meta') ?>
                     <?= $block->getChildHtml('item_selector') ?>
@@ -233,14 +233,14 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
             <?= $block->getChildHtml('return_summary') ?>
             <div class="mm-eu-w-action-bar">
                 <a class="mm-eu-w-link mm-eu-w-link--back" href="<?= $escaper->escapeUrl($indexUrl) ?>">
-                    ← <?= $escaper->escapeHtml(__('Back to order search')) ?>
+                    ← <?= $escaper->escapeHtml(__('Back to Order Search')) ?>
                 </a>
                 <div class="mm-eu-w-action-bar-right">
                     <a class="mm-eu-w-btn mm-eu-w-btn--outlined" href="<?= $escaper->escapeUrl($homeUrl) ?>">
                         <?= $escaper->escapeHtml(__('Cancel')) ?>
                     </a>
                     <button type="submit" class="mm-eu-w-btn mm-eu-w-btn--primary" data-role="continue" disabled>
-                        <?= $escaper->escapeHtml(__('Continue to review')) ?>
+                        <?= $escaper->escapeHtml(__('Continue to Review')) ?>
                     </button>
                 </div>
             </div>
@@ -253,7 +253,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
         <div class="mm-eu-w-grid">
             <div class="mm-eu-w-main">
                 <div class="mm-eu-w-card">
-                    <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Review and confirm')) ?></h2>
+                    <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Review & Confirm')) ?></h2>
                     <?php if ($orderMeta instanceof \MageMe\EUWithdrawal\Block\Withdraw\OrderMeta): ?>
                         <div class="mm-eu-w-order-bar mm-eu-w-order-bar--review">
                             <div class="mm-eu-w-order-bar-col">
@@ -300,17 +300,17 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                             </span>
                             <div class="mm-eu-w-review-body">
                                 <?php if ($shippingNotice !== ''): ?>
-                                    <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Return shipping')) ?></div>
+                                    <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Return Shipping')) ?></div>
                                     <p class="mm-eu-w-review-text"><?= $escaper->escapeHtml($shippingNotice) ?></p>
                                 <?php else: ?>
-                                    <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Return policy')) ?></div>
+                                    <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Return Policy')) ?></div>
                                 <?php endif; ?>
                             </div>
                             <?php if ($returnPolicyUrl !== ''): ?>
                                 <a class="mm-eu-w-review-action"
                                    href="<?= $escaper->escapeUrl($returnPolicyUrl) ?>"
                                    target="_blank" rel="noopener">
-                                    <?= $escaper->escapeHtml(__('View return policy')) ?> →
+                                    <?= $escaper->escapeHtml(__('View Return Policy')) ?> →
                                 </a>
                             <?php endif; ?>
                         </div>
@@ -320,7 +320,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                             <?= /* @noEscape */ $icon('card', 'mm-eu-w-review-icon-svg', 22) ?>
                         </span>
                         <div class="mm-eu-w-review-body">
-                            <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Refund method')) ?></div>
+                            <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Refund Method')) ?></div>
                             <p class="mm-eu-w-review-text"><?= $escaper->escapeHtml(__('Refund will be issued to your original payment method.')) ?></p>
                         </div>
                     </div>
@@ -330,7 +330,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                             <?= /* @noEscape */ $icon('user', 'mm-eu-w-review-icon-svg', 22) ?>
                         </span>
                         <div class="mm-eu-w-review-body">
-                            <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Your details')) ?></div>
+                            <div class="mm-eu-w-review-title"><?= $escaper->escapeHtml(__('Your Details')) ?></div>
                             <?php if ($statementIdentity['name'] !== ''): ?>
                                 <p class="mm-eu-w-review-text"><?= $escaper->escapeHtml(__('Name')) ?>: <strong><?= $escaper->escapeHtml($statementIdentity['name']) ?></strong></p>
                             <?php endif; ?>
@@ -344,7 +344,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
             </div>
             <aside class="mm-eu-w-sidebar">
                 <div class="mm-eu-w-card">
-                    <h3 class="mm-eu-w-sidebar-title"><?= $escaper->escapeHtml(__('Return summary')) ?></h3>
+                    <h3 class="mm-eu-w-sidebar-title"><?= $escaper->escapeHtml(__('Withdrawal Summary')) ?></h3>
                     <dl class="mm-eu-w-totals">
                         <dt><?= $escaper->escapeHtml(__('Subtotal')) ?></dt>
                         <dd data-role="review-items-total">—</dd>
@@ -359,7 +359,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                         <?php endif; ?>
                         <dt data-role="review-adjustment-row" hidden><?= $escaper->escapeHtml(__('Order Adjustment')) ?></dt>
                         <dd data-role="review-adjustment" hidden>—</dd>
-                        <dt class="mm-eu-w-total-row"><?= $escaper->escapeHtml(__('Total refund')) ?></dt>
+                        <dt class="mm-eu-w-total-row"><?= $escaper->escapeHtml(__('Total Refund')) ?></dt>
                         <dd class="mm-eu-w-total-row" data-role="review-total-refund">—</dd>
                     </dl>
                     <div class="mm-eu-w-refund-policy">
@@ -370,7 +370,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
             </aside>
             <div class="mm-eu-w-action-bar">
                 <a class="mm-eu-w-link mm-eu-w-link--back" href="#" data-role="back-to-items">
-                    ← <?= $escaper->escapeHtml(__('Back to items')) ?>
+                    ← <?= $escaper->escapeHtml(__('Back to Items')) ?>
                 </a>
                 <div class="mm-eu-w-action-bar-right">
                     <a class="mm-eu-w-btn mm-eu-w-btn--outlined" href="<?= $escaper->escapeUrl($homeUrl) ?>">
@@ -395,11 +395,11 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                 <div class="mm-eu-w-success-check" aria-hidden="true">
                     <?= /* @noEscape */ $icon('check', 'mm-eu-w-success-check-svg', 28) ?>
                 </div>
-                <h1 class="mm-eu-w-hero-title"><?= $escaper->escapeHtml(__('Your return request has been submitted!')) ?></h1>
+                <h2 class="mm-eu-w-hero-title"><?= $escaper->escapeHtml(__('Your withdrawal request has been submitted!')) ?></h2>
                 <p class="mm-eu-w-hero-subtitle">
-                    <?= $escaper->escapeHtml(__("We've emailed you a notification with your return details. Please send the items back within 14 days of the day you told us you are withdrawing from the contract.")) ?>
+                    <?= $escaper->escapeHtml(__("We've emailed you the details of your withdrawal. Please send the items back within 14 days of the day you told us you are withdrawing from the contract.")) ?>
                 </p>
-                <div class="mm-eu-w-rr-label"><?= $escaper->escapeHtml(__('Return request number')) ?></div>
+                <div class="mm-eu-w-rr-label"><?= $escaper->escapeHtml(__('Withdrawal Request Number')) ?></div>
                 <div class="mm-eu-w-rr-pill">
                     <code data-role="rr-number">#0</code>
                     <button type="button" class="mm-eu-w-copy-btn" data-role="copy-rr"
@@ -418,7 +418,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                     </div>
                     <div class="mm-eu-w-info-body">
                         <div class="mm-eu-w-info-title">
-                            <?= $escaper->escapeHtml(__('Confirmation email sent')) ?>
+                            <?= $escaper->escapeHtml(__('Confirmation Email Sent')) ?>
                         </div>
                         <div class="mm-eu-w-info-text">
                             <?= $escaper->escapeHtml(__("We've sent the details to")) ?>
@@ -431,11 +431,11 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                         <?= /* @noEscape */ $icon('calendar', 'mm-eu-w-info-icon-svg', 22) ?>
                     </div>
                     <div class="mm-eu-w-info-body">
-                        <div class="mm-eu-w-info-title"><?= $escaper->escapeHtml(__('What happens next?')) ?></div>
+                        <div class="mm-eu-w-info-title"><?= $escaper->escapeHtml(__('What Happens Next?')) ?></div>
                         <ol class="mm-eu-w-next-steps">
                             <li><?= $escaper->escapeHtml(__('Pack your items securely')) ?></li>
                             <li><?= $escaper->escapeHtml(__('Send them back using the provided instructions')) ?></li>
-                            <li><?= $escaper->escapeHtml(__("We'll inspect your return")) ?></li>
+                            <li><?= $escaper->escapeHtml(__("We'll inspect the items you send back")) ?></li>
                             <li><?= $escaper->escapeHtml(__('Your refund will be issued to your original payment method')) ?></li>
                         </ol>
                     </div>
@@ -444,7 +444,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
         </div>
 
         <div class="mm-eu-w-card">
-            <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Return summary')) ?></h2>
+            <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Withdrawal Summary')) ?></h2>
             <div class="mm-eu-w-summary-header" data-role="submitted-order-header"></div>
             <ul class="mm-eu-w-summary-items" data-role="submitted-items"></ul>
             <div class="mm-eu-w-summary-line">
@@ -464,7 +464,7 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
                 <span data-role="submitted-adjustment">—</span>
             </div>
             <div class="mm-eu-w-summary-total">
-                <span><?= $escaper->escapeHtml(__('Total refund')) ?></span>
+                <span><?= $escaper->escapeHtml(__('Total Refund')) ?></span>
                 <strong data-role="submitted-total">—</strong>
             </div>
             <div class="mm-eu-w-refund-policy">
@@ -476,11 +476,11 @@ $icon = static function (string $name, string $class = 'mm-eu-w-icon', int $size
         <div class="mm-eu-w-step4-footer">
             <span><?= $escaper->escapeHtml(__('Need more help?')) ?></span>
             <a class="mm-eu-w-link" href="<?= $escaper->escapeUrl($orderHistory) ?>">
-                <?= $escaper->escapeHtml(__('View my returns')) ?>
+                <?= $escaper->escapeHtml(__('View My Orders')) ?>
             </a>
             <span>|</span>
             <a class="mm-eu-w-link" href="<?= $escaper->escapeUrl($block->getUrl('contact')) ?>">
-                <?= $escaper->escapeHtml(__('Contact support')) ?>
+                <?= $escaper->escapeHtml(__('Contact Support')) ?>
             </a>
         </div>
     </div>

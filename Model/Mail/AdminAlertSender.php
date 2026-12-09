@@ -25,16 +25,21 @@ use Psr\Log\LoggerInterface;
  * channel without per-type sender classes.
  *
  * One message per recipient (recipients never see each other's addresses),
- * in the system default locale. Per-recipient locale rendering is intentionally
+ * in the system default locale, sent with the default-scope email settings
+ * whichever store view the order belongs to. Per-recipient locale rendering is intentionally
  * out of scope because programmatic admin emails outside an admin session
  * cannot reliably override `Magento\Framework\Phrase`'s cached renderer.
  *
  * Fail-soft: any exception (order load, SMTP) is caught and logged at
  * WARNING; the customer-facing transaction must not roll back over an
- * admin-side delivery problem.
+ * admin-side delivery problem. A recipient whose email fails does not stop
+ * the others, unless the failure took SLOW_FAILURE_SECONDS or longer: the
+ * customer's request waits for these sends. A failed alert is not sent again.
  */
 class AdminAlertSender
 {
+    private const SLOW_FAILURE_SECONDS = 10;
+
     public function __construct(
         private readonly EmailConfig $emailConfig,
         private readonly TransportBuilder $transportBuilder,
@@ -44,6 +49,7 @@ class AdminAlertSender
         private readonly ItemRepositoryInterface $itemRepository,
         private readonly LoggerInterface $logger,
         private readonly StoreManagerInterface $storeManager,
+        private readonly MailScope $mailScope,
     ) {
     }
 
@@ -69,8 +75,9 @@ class AdminAlertSender
         $templateId = $this->emailConfig->getTemplate($type)
             ?: 'mageme_eu_withdrawal_admin_notifications_new_request_template';
 
-        try {
-            foreach ($recipients as $address) {
+        foreach ($recipients as $address) {
+            $startedAt = $this->clock();
+            try {
                 $this->transportBuilder
                     ->setTemplateIdentifier($templateId)
                     ->setTemplateOptions([
@@ -80,11 +87,24 @@ class AdminAlertSender
                     ->setTemplateVars($vars)
                     ->setFromByScope('general', Store::DEFAULT_STORE_ID)
                     ->addTo($address);
-                $this->transportBuilder->getTransport()->sendMessage();
+                $this->mailScope->sendBuilt(Store::DEFAULT_STORE_ID, $this->transportBuilder->getTransport());
+            } catch (\Throwable $e) {
+                $this->logWarning($type, $request, $address . ': ' . $e->getMessage());
+                if ($this->clock() - $startedAt >= self::SLOW_FAILURE_SECONDS) {
+                    break;
+                }
             }
-        } catch (\Throwable $e) {
-            $this->logWarning($type, $request, $e->getMessage());
         }
+    }
+
+    /**
+     * Monotonic clock, in seconds.
+     *
+     * @return float
+     */
+    protected function clock(): float
+    {
+        return hrtime(true) / 1e9;
     }
 
     /**

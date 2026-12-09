@@ -9,6 +9,7 @@ namespace MageMe\EUWithdrawal\Model;
 
 use MageMe\EUWithdrawal\Api\Data\EligibilityRequestInterface;
 use MageMe\EUWithdrawal\Api\Data\EligibilityRequestInterfaceFactory;
+use MageMe\EUWithdrawal\Model\Eligibility\DeadlineReferenceTime;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Store\Model\ScopeInterface;
@@ -22,14 +23,18 @@ class EligibilityRequestBuilder
      *
      * @param EligibilityRequestInterfaceFactory $factory
      * @param ScopeConfigInterface $scopeConfig
+     * @param DeadlineReferenceTime $deadlineReferenceTime
      */
     public function __construct(
         private readonly EligibilityRequestInterfaceFactory $factory,
         private readonly ScopeConfigInterface $scopeConfig,
+        private readonly DeadlineReferenceTime $deadlineReferenceTime,
     ) {
     }
 
     /**
+     * Without an explicit $submittedAt the request is dated at the reference time bound for the order, else now.
+     *
      * @param array<string, bool> $customerDeclarations
      */
     public function build(
@@ -49,7 +54,9 @@ class EligibilityRequestBuilder
             'order' => $order,
             'contractType' => $contractType,
             'storeId' => $resolvedStoreId,
-            'submittedAt' => $submittedAt ?? new \DateTimeImmutable(),
+            'submittedAt' => $submittedAt
+                ?? $this->deadlineReferenceTime->forOrder((int) $order->getEntityId())
+                ?? new \DateTimeImmutable(),
             'customerDeclarations' => $customerDeclarations,
         ]);
     }

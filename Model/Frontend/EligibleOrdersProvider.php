@@ -10,6 +10,7 @@ namespace MageMe\EUWithdrawal\Model\Frontend;
 use MageMe\EUWithdrawal\Model\Customer\OrderWithdrawalBadgeService;
 use MageMe\EUWithdrawal\Model\Frontend\Dto\EligibleOrdersPage;
 use MageMe\EUWithdrawal\Model\Rule\PeriodRule;
+use Magento\Framework\Api\FilterBuilder;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Api\SortOrder;
 use Magento\Framework\Api\SortOrderBuilder;
@@ -36,6 +37,7 @@ class EligibleOrdersProvider
         private readonly OrderEligibilityResolver $eligibilityResolver,
         private readonly SortOrderBuilder $sortOrderBuilder,
         private readonly LoggerInterface $logger,
+        private readonly FilterBuilder $filterBuilder,
     ) {
     }
 
@@ -46,10 +48,15 @@ class EligibleOrdersProvider
      * top (created_at DESC) and filtered until $limit eligible are collected,
      * one extra is peeked to report `hasMore`, the order history is exhausted,
      * or the safety scan cap is reached.
+     *
+     * @param int $customerId
+     * @param int $limit
+     * @param int[]|null $storeIds only orders placed in these store views or in a deleted one; null for every store view
+     * @return EligibleOrdersPage
      */
-    public function forCustomer(int $customerId, int $limit = self::DEFAULT_LIMIT): EligibleOrdersPage
+    public function forCustomer(int $customerId, int $limit = self::DEFAULT_LIMIT, ?array $storeIds = null): EligibleOrdersPage
     {
-        if ($customerId <= 0) {
+        if ($customerId <= 0 || $storeIds === []) {
             return new EligibleOrdersPage([], false);
         }
 
@@ -61,7 +68,7 @@ class EligibleOrdersProvider
         $scanned = 0;
         $page = 1;
         while (count($eligible) < $want && $scanned < self::MAX_SCAN_ORDERS) {
-            $result = $this->fetchOrderPage($customerId, $page);
+            $result = $this->fetchOrderPage($customerId, $page, $storeIds);
             // Past the last page the collection returns the last page again: only unseen orders count.
             $orders = array_values(array_filter(
                 $result->getItems(),
@@ -99,7 +106,13 @@ class EligibleOrdersProvider
         return new EligibleOrdersPage(array_slice($eligible, 0, $limit), count($eligible) > $limit);
     }
 
-    private function fetchOrderPage(int $customerId, int $page): OrderSearchResultInterface
+    /**
+     * @param int $customerId
+     * @param int $page
+     * @param int[]|null $storeIds
+     * @return OrderSearchResultInterface
+     */
+    private function fetchOrderPage(int $customerId, int $page, ?array $storeIds): OrderSearchResultInterface
     {
         $newestFirst = $this->sortOrderBuilder
             ->setField('created_at')
@@ -111,9 +124,18 @@ class EligibleOrdersProvider
             ->setDirection(SortOrder::SORT_DESC)
             ->create();
 
-        $criteria = $this->searchCriteriaBuilder
+        $this->searchCriteriaBuilder
             ->addFilter('customer_id', $customerId)
-            ->addFilter('state', [Order::STATE_CANCELED, Order::STATE_CLOSED], 'nin')
+            ->addFilter('state', [Order::STATE_CANCELED, Order::STATE_CLOSED], 'nin');
+        if ($storeIds !== null) {
+            // An order of a deleted store view has no store view, so it is listed whatever the store views asked for.
+            $this->searchCriteriaBuilder->addFilters([
+                $this->filterBuilder->setField('store_id')->setValue(array_values(array_map('intval', $storeIds)))
+                    ->setConditionType('in')->create(),
+                $this->filterBuilder->setField('store_id')->setValue(true)->setConditionType('null')->create(),
+            ]);
+        }
+        $criteria = $this->searchCriteriaBuilder
             ->setSortOrders([$newestFirst, $tieBreaker])
             ->setPageSize(self::SCAN_PAGE_SIZE)
             ->setCurrentPage($page)

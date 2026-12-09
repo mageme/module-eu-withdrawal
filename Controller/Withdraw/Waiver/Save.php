@@ -7,16 +7,16 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Controller\Withdraw\Waiver;
 
+use MageMe\EUWithdrawal\Model\Security\ClientIp;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEventWriter;
-use MageMe\EUWithdrawal\Model\Waiver\WaiverTextHasher;
-use MageMe\EUWithdrawal\Model\Waiver\WaiverTextResolver;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverConsentCheck;
+use MageMe\EUWithdrawal\Service\DigitalContentDetector;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Controller\Result\JsonFactory;
-use Magento\Store\Model\StoreManagerInterface;
 
 class Save implements HttpPostActionInterface
 {
@@ -25,20 +25,20 @@ class Save implements HttpPostActionInterface
      *
      * @param CheckoutSession $checkoutSession
      * @param WaiverEventWriter $writer
-     * @param WaiverTextResolver $resolver
-     * @param WaiverTextHasher $hasher
-     * @param StoreManagerInterface $storeManager
+     * @param WaiverConsentCheck $consentCheck
      * @param HttpRequest $request
      * @param JsonFactory $jsonFactory
+     * @param ClientIp $clientIp
+     * @param DigitalContentDetector $detector
      */
     public function __construct(
         private readonly CheckoutSession $checkoutSession,
         private readonly WaiverEventWriter $writer,
-        private readonly WaiverTextResolver $resolver,
-        private readonly WaiverTextHasher $hasher,
-        private readonly StoreManagerInterface $storeManager,
+        private readonly WaiverConsentCheck $consentCheck,
         private readonly HttpRequest $request,
         private readonly JsonFactory $jsonFactory,
+        private readonly ClientIp $clientIp,
+        private readonly DigitalContentDetector $detector,
     ) {
     }
 
@@ -59,16 +59,13 @@ class Save implements HttpPostActionInterface
 
         $quote = $this->checkoutSession->getQuote();
         $ownItemIds = [];
-        foreach ($quote->getAllVisibleItems() as $quoteItem) {
+        foreach ($this->detector->filterDigitalItems($quote->getAllVisibleItems()) as $quoteItem) {
             $ownItemIds[(int) $quoteItem->getItemId()] = true;
         }
-        $locale = (string) $this->storeManager->getStore()->getConfig('general/locale/code');
-        $jurisdiction = \strtoupper(\substr((string) ($quote->getBillingAddress()?->getCountryId() ?? ''), 0, 2));
-        $jurisdictionKey = $jurisdiction !== '' ? $jurisdiction : '__eu_generic__';
-        $texts = $this->resolver->resolve($locale, $jurisdictionKey);
-        $expectedHash = $this->hasher->hash($texts['consent'], $texts['acknowledgment'], $locale, $jurisdictionKey);
-        $snapshotPayload = $texts['consent'] . "\n\n---\n\n" . $texts['acknowledgment'];
+        $texts = $this->consentCheck->textsForCart($quote);
+        $expectedHash = $texts['hash'];
 
+        $bases = [];
         foreach ((array) ($body['items'] ?? []) as $item) {
             $providedHash = (string) ($item['waiver_text_hash'] ?? '');
             if (!hash_equals($expectedHash, $providedHash)) {
@@ -87,20 +84,31 @@ class Save implements HttpPostActionInterface
                 continue;
             }
 
-            $base = [
+            $bases[$quoteItemId] = [
                 'order_id' => 0,
                 'quote_item_id' => $quoteItemId,
                 'consent_value' => 1,
-                'waiver_text_snapshot' => $snapshotPayload,
+                'waiver_text_snapshot' => $texts['snapshot'],
                 'waiver_text_hash' => $expectedHash,
-                'locale' => $locale,
-                'jurisdiction' => $jurisdiction ?: null,
-                'ip' => (string) $this->request->getClientIp(),
+                'locale' => $texts['locale'],
+                'jurisdiction' => $texts['jurisdiction'],
+                'ip' => $this->clientIp->get(),
                 'user_agent' => (string) $this->request->getServerValue('HTTP_USER_AGENT', ''),
             ];
-            $this->writer->upsert($base + ['event_type' => WaiverEventReader::EVT_AFFIRM]);
-            $this->writer->write($base + ['event_type' => WaiverEventReader::EVT_CONSENT]);
-            $this->writer->write($base + ['event_type' => WaiverEventReader::EVT_LOSS]);
+        }
+        if ($bases !== []) {
+            $this->writer->withCartLinesLock(array_keys($bases), function () use ($bases): void {
+                $open = array_filter(array_keys($bases), fn (int $id): bool => !$this->consentCheck->holds($id));
+                if ($open === []) {
+                    return;
+                }
+                foreach ($bases as $base) {
+                    $this->writer->revokeOtherWording($base);
+                    $this->writer->upsert($base + ['event_type' => WaiverEventReader::EVT_AFFIRM]);
+                    $this->writer->write($base + ['event_type' => WaiverEventReader::EVT_CONSENT]);
+                    $this->writer->write($base + ['event_type' => WaiverEventReader::EVT_LOSS]);
+                }
+            });
         }
         return $json->setData(['ok' => true]);
     }

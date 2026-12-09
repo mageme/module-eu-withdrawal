@@ -104,8 +104,8 @@ class ToggleWithhold extends Action implements HttpPostActionInterface
 
         $this->messageManager->addSuccessMessage(
             $lifting
-                ? (string) __('Reimbursement withholding for request #%1 lifted.', $id)
-                : (string) __('Reimbursement for request #%1 withheld.', $id),
+                ? (string) __('Reimbursement withholding for request #%1 lifted.', ($request->getIncrementId() ?: (string) $id))
+                : (string) __('Reimbursement for request #%1 withheld.', ($request->getIncrementId() ?: (string) $id)),
         );
         return $redirect->setPath('*/request/edit', ['request_id' => $id]);
     }

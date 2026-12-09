@@ -28,8 +28,8 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
             <th class="mm-eu-w-col-item"><?= $escaper->escapeHtml(__('Item')) ?></th>
             <th class="mm-eu-w-col-price"><?= $escaper->escapeHtml(__('Price')) ?></th>
             <th class="mm-eu-w-col-qty"><?= $escaper->escapeHtml(__('Purchased')) ?></th>
-            <th class="mm-eu-w-col-qty"><?= $escaper->escapeHtml(__('Returned')) ?></th>
-            <th class="mm-eu-w-col-rqty"><?= $escaper->escapeHtml(__('Return now')) ?></th>
+            <th class="mm-eu-w-col-qty"><?= $escaper->escapeHtml(__('Withdrawn')) ?></th>
+            <th class="mm-eu-w-col-rqty"><?= $escaper->escapeHtml(__('Withdraw Now')) ?></th>
             <th class="mm-eu-w-col-total"><?= $escaper->escapeHtml(__('Total')) ?></th>
         </tr>
     </thead>
@@ -43,7 +43,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
         <?php $isBundle = $group->type === \MageMe\EUWithdrawal\Model\Item\ReturnGroup::TYPE_BUNDLE; ?>
         <?php if (!$isBundle && $seenBundle && !$standaloneHeaderEmitted): $standaloneHeaderEmitted = true; ?>
             <tr class="mm-eu-w-standalone-header">
-                <td colspan="7"><?= $escaper->escapeHtml(__('Other items')) ?></td>
+                <td colspan="7"><?= $escaper->escapeHtml(__('Other Items')) ?></td>
             </tr>
         <?php endif; ?>
         <?php if ($isBundle) { $seenBundle = true; } ?>
@@ -161,16 +161,14 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
         <?php $lineSeal = $isEligible ? $block->getLineSeal($orderItemId) : null; ?>
         <?php $sealSubjectId = $lineSeal['subjectItemId'] ?? $orderItemId; ?>
         <?php $sealKind = $lineSeal['kind'] ?? null; ?>
-        <?php if ($sealKind !== null): ?>
+        <?php if ($sealKind !== null): $sealTexts = \MageMe\EUWithdrawal\Model\Frontend\FormContext\SealQuestionTexts::forKind($sealKind); ?>
             <tr class="mm-eu-w-item-seal-row" data-role="seal-row" data-item-id="<?= /* @noEscape */ $sealSubjectId ?>"<?php if ($sealSubjectId !== $orderItemId): ?> data-bundle-parent-id="<?= /* @noEscape */ $orderItemId ?>"<?php endif; ?> hidden>
                 <td colspan="7">
                     <div class="mm-eu-w-item-seal-card">
                         <div class="mm-eu-w-item-seal-question">
                             <span class="mm-eu-w-item-seal-q-icon" aria-hidden="true">?</span>
                             <span class="mm-eu-w-item-seal-q-text">
-                                <?= $escaper->escapeHtml($sealKind === 'hygiene'
-                                    ? __('Is the hygiene seal still intact?')
-                                    : __('Is the original software / media seal still intact?')) ?>
+                                <?= $escaper->escapeHtml($sealTexts['question']) ?>
                             </span>
                         </div>
 
@@ -188,7 +186,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                                     <?= $escaper->escapeHtml(__('Yes — it\'s still sealed')) ?>
                                 </span>
                                 <span class="mm-eu-w-item-seal-choice-hint">
-                                    <?= $escaper->escapeHtml(__('Refund possible — return the unopened package.')) ?>
+                                    <?= $escaper->escapeHtml(__('Withdrawal possible — send back the unopened package.')) ?>
                                 </span>
                             </span>
                             <span class="mm-eu-w-item-seal-choice-dot" aria-hidden="true"></span>
@@ -213,9 +211,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                                     <?= $escaper->escapeHtml(__('No — I\'ve opened it')) ?>
                                 </span>
                                 <span class="mm-eu-w-item-seal-choice-sublabel">
-                                    <?= $escaper->escapeHtml($sealKind === 'hygiene'
-                                        ? __('This item cannot be returned (Art. 16(e) Directive 2011/83/EU).')
-                                        : __('This item cannot be returned (Art. 16(i) Directive 2011/83/EU).')) ?>
+                                    <?= $escaper->escapeHtml($sealTexts['hint']) ?>
                                 </span>
                             </span>
                             <span class="mm-eu-w-item-seal-choice-dot" aria-hidden="true"></span>
@@ -236,7 +232,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                 <td colspan="7">
                     <div class="mm-eu-w-item-reason">
                         <label for="mm-eu-w-reason-<?= /* @noEscape */ $orderItemId ?>">
-                            <?= $escaper->escapeHtml(__('Reason for return (optional)')) ?>
+                            <?= $escaper->escapeHtml(__('Reason for Withdrawal (Optional)')) ?>
                         </label>
                         <select id="mm-eu-w-reason-<?= /* @noEscape */ $orderItemId ?>"
                                 name="item_reason_code[<?= /* @noEscape */ $orderItemId ?>]"
@@ -291,7 +287,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                         </span>
                         <span class="mm-eu-w-item-strip-text">
                             <?php if ($strip['tone'] === 'done'): ?>
-                                <?= $escaper->escapeHtml(__('Already returned.')) ?>
+                                <?= $escaper->escapeHtml(__('Already withdrawn.')) ?>
                             <?php elseif ($strip['tone'] === 'pending' && $strip['info'] !== null): ?>
                                 <?php
                                     $statusLabel = $strip['info']['status'] === 'pending'
@@ -306,7 +302,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                                     ((int) $strip['info']['qty']) === 1 ? '' : 's',
                                 )) ?>
                             <?php elseif ($strip['tone'] === 'pending'): ?>
-                                <?= $escaper->escapeHtml(__('Return request awaiting review.')) ?>
+                                <?= $escaper->escapeHtml(__('Withdrawal request awaiting review.')) ?>
                             <?php else: ?>
                                 <?= $escaper->escapeHtml($block->getExclusionLabel((string) $state->exclusionReason)) ?>
                             <?php endif; ?>
@@ -317,7 +313,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                                     data-role="cancel-request"
                                     data-cancel-url="<?= $escaper->escapeHtmlAttr($cancelUrl) ?>"
                                     data-request-id="<?= (int) $strip['info']['requestId'] ?>">
-                                <?= $escaper->escapeHtml(__('Cancel request')) ?>
+                                <?= $escaper->escapeHtml(__('Cancel Request')) ?>
                             </button>
                         <?php endif; ?>
                     </div>
@@ -358,8 +354,8 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                                 <span class="mm-eu-w-bundle-content-seal-badge">
                                     <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-3 8-7 10-4-2-7-5.6-7-10V6z"/></svg>
                                     <?= $escaper->escapeHtml($row->sealed->kind->questionKind() === 'hygiene'
-                                        ? __('Hygiene seal')
-                                        : __('Media seal')) ?>
+                                        ? __('Hygiene Seal')
+                                        : __('Media Seal')) ?>
                                 </span>
                             <?php endif; ?>
                             <?php $infoOpt = $block->getOptionSummary((int) $row->orderItemId); ?>
@@ -377,7 +373,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
 <?php if ($isFullOrder): ?>
 <p class="mm-eu-w-partial-note">
     <span class="mm-eu-w-partial-note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none"/></svg></span>
-    <span><?= $escaper->escapeHtml(__('This request covers all returnable items of the order.')) ?>
-        <a href="<?= $escaper->escapeUrl($block->getUrl('contact')) ?>"><?= $escaper->escapeHtml(__('Contact us for a partial return.')) ?></a></span>
+    <span><?= $escaper->escapeHtml(__('This request covers every item of the order that can be withdrawn.')) ?>
+        <a href="<?= $escaper->escapeUrl($block->getUrl('contact')) ?>"><?= $escaper->escapeHtml(__('Contact us for a partial withdrawal.')) ?></a></span>
 </p>
 <?php endif; ?>

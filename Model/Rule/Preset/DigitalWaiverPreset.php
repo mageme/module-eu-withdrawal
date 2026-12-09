@@ -9,12 +9,10 @@ namespace MageMe\EUWithdrawal\Model\Rule\Preset;
 
 use MageMe\EUWithdrawal\Api\Data\EligibilityDecisionInterface;
 use MageMe\EUWithdrawal\Api\Data\EligibilityRequestInterface;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverConsentCheck;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
-use MageMe\EUWithdrawal\Model\Waiver\WaiverTextResolver;
-use MageMe\EUWithdrawal\Model\Waiver\WaiverTextHasher;
 use MageMe\EUWithdrawal\Service\DigitalContentDetector;
 use Magento\Framework\App\Config\ScopeConfigInterface;
-use Magento\Store\Model\StoreManagerInterface;
 
 class DigitalWaiverPreset extends AbstractPreset
 {
@@ -26,18 +24,14 @@ class DigitalWaiverPreset extends AbstractPreset
      *
      * @param ScopeConfigInterface $scopeConfig
      * @param WaiverEventReader $reader
-     * @param WaiverTextResolver $resolver
-     * @param WaiverTextHasher $hasher
+     * @param WaiverConsentCheck $consentCheck
      * @param DigitalContentDetector $detector
-     * @param StoreManagerInterface $storeManager
      */
     public function __construct(
         ScopeConfigInterface $scopeConfig,
         private readonly WaiverEventReader $reader,
-        private readonly WaiverTextResolver $resolver,
-        private readonly WaiverTextHasher $hasher,
+        private readonly WaiverConsentCheck $consentCheck,
         private readonly DigitalContentDetector $detector,
-        private readonly StoreManagerInterface $storeManager,
     ) {
         parent::__construct($scopeConfig);
     }
@@ -90,42 +84,75 @@ class DigitalWaiverPreset extends AbstractPreset
         if ($orderId === 0 || $orderItemId === 0) {
             return $decision;
         }
-
-        if (!$this->reader->hasBothConsents($orderId, $orderItemId)) {
-            return $decision;
-        }
-        if (!$this->reader->hasConfirmationSent($orderId, $orderItemId)) {
-            return $decision;
-        }
-        if (!$this->reader->hasPerformanceStarted($orderId, $orderItemId)) {
+        // Consent and confirmation are recorded on the line the customer saw at
+        // checkout; a bundle item withdrawn on its own carries them on its bundle.
+        $consentLineId = (int) $item->getParentItemId() ?: $orderItemId;
+        $performanceLineIds = $this->performanceLineIds($item, $product);
+        if ($performanceLineIds === []) {
             return $decision;
         }
 
-        $events = $this->reader->findEventsForOrder($orderId)[$orderItemId] ?? [];
-        $storedHash = $this->firstNonEmpty($events, 'waiver_text_hash');
-        if ($storedHash === null) {
+        if (!$this->reader->hasBothConsents($orderId, $consentLineId)) {
             return $decision;
         }
-        $locale = (string) $this->storeManager->getStore($order->getStoreId())->getConfig('general/locale/code');
-        $jurisdiction = strtoupper(substr((string) ($order->getBillingAddress()?->getCountryId() ?? ''), 0, 2));
-        $jurisdictionKey = $jurisdiction !== '' ? $jurisdiction : '__eu_generic__';
-        $snap = $this->resolver->resolve($locale, $jurisdictionKey);
-        $expected = $this->hasher->hash($snap['consent'], $snap['acknowledgment'], $locale, $jurisdictionKey);
-        if (!hash_equals($expected, $storedHash)) {
+        $confirmedAt = $this->reader->confirmationSentAt($orderId, $consentLineId);
+        if ($confirmedAt === null) {
+            return $decision;
+        }
+        // Art. 16(m) needs the confirmation before performance begins: a start
+        // recorded before the confirmation email does not count.
+        foreach ($performanceLineIds as $lineId) {
+            $startedAt = $this->reader->performanceStartedAt($orderId, $lineId);
+            if ($startedAt === null || strcmp($startedAt, $confirmedAt) < 0) {
+                return $decision;
+            }
+        }
+
+        // The waiver counts whatever wording it was given to.
+        $events = WaiverEventReader::sinceLastRevoke($this->reader->findEventsForOrder($orderId)[$consentLineId] ?? []);
+        if ($this->consentCheck->countingSet($events) === []) {
             return $decision;
         }
 
         return $decision->withDeny('art_16_m_digital_waiver', 'Art. 16(m)');
     }
 
-    /** @param list<array<string,mixed>> $events */
-    private function firstNonEmpty(array $events, string $column): ?string
+    /**
+     * Order lines whose start of performance decides the exclusion.
+     *
+     * A configurable or bundle product that carries the digital and the
+     * integration flags itself is performed on its own line. Otherwise a
+     * configurable line is performed through its downloadable variant, and a
+     * whole bundle is excluded only when every item in it is digital content
+     * with a recordable start, and each of them has started; a bundle with a
+     * physical part keeps the right of withdrawal.
+     *
+     * @param \Magento\Sales\Api\Data\OrderItemInterface $item
+     * @param \Magento\Catalog\Api\Data\ProductInterface $product the product of $item
+     * @return int[]
+     */
+    private function performanceLineIds($item, $product): array
     {
-        foreach ($events as $e) {
-            if (!empty($e[$column])) {
-                return (string) $e[$column];
+        $type = (string) $product->getTypeId();
+        // A composite product flagged on its own is reported on its own line.
+        if (($type !== 'configurable' && $type !== 'bundle')
+            || ($this->detector->isDigitalProduct($product) && $this->detector->isPerformanceReported($product))
+        ) {
+            return [(int) $item->getItemId()];
+        }
+        $ids = [];
+        foreach ($item->getChildrenItems() ?: [] as $child) {
+            $childProduct = $child->getProduct();
+            $counts = $childProduct !== null
+                && $this->detector->isDigitalProduct($childProduct)
+                && $this->detector->canRecordPerformance($childProduct);
+            if ($type === 'bundle' && !$counts) {
+                return [];
+            }
+            if ($counts) {
+                $ids[] = (int) $child->getItemId();
             }
         }
-        return null;
+        return $ids;
     }
 }

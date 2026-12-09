@@ -2,7 +2,7 @@
 <!--@vars {
     "var subject_text":"Pre-rendered subject",
     "var order_increment_id":"Order number",
-    "var request_increment_id":"Return request number",
+    "var request_increment_id":"Withdrawal request number",
     "var consumer_name":"Consumer name",
     "var consumer_email":"Address the receipt is sent to",
     "var contact_email":"Contact email",
@@ -22,19 +22,19 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#eef2ff;border-radius:10px;margin:0 0 24px;">
     <tr><td align="center" style="padding:36px 24px 32px;">
         <div style="display:inline-block;width:64px;height:64px;line-height:64px;background:#3b82f6;color:#ffffff;border-radius:50%;font-size:32px;font-weight:700;text-align:center;font-family:Helvetica,Arial,sans-serif;">&#10003;</div>
-        <h1 class="hero-title" style="margin:18px 0 8px;font-size:24px;font-weight:700;color:#0f172a;line-height:1.25;">{{trans "Your return request has been submitted"}}</h1>
-        <p style="margin:0 auto 24px;color:#475569;font-size:14px;line-height:1.55;max-width:420px;">{{trans "Hi %name, we've received your return request and are currently reviewing it. You'll hear back when we've inspected your return and processed your refund." name=$consumer_name}}</p>
-        <a href="{{var view_url}}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-weight:600;font-size:14px;">{{if view_is_personal}}{{trans "View my returns"}}{{else}}{{trans "Find your order"}}{{/if}}</a>
+        <h1 class="hero-title" style="margin:18px 0 8px;font-size:24px;font-weight:700;color:#0f172a;line-height:1.25;">{{trans "Your withdrawal request has been submitted!"}}</h1>
+        <p style="margin:0 auto 24px;color:#475569;font-size:14px;line-height:1.55;max-width:420px;">{{trans "Hi %name, we've received your withdrawal request and are currently reviewing it. You'll hear back when we've inspected the items you send back and processed your refund." name=$consumer_name}}</p>
+        <a href="{{var view_url}}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-weight:600;font-size:14px;">{{if view_is_personal}}{{trans "View Your Withdrawal Request"}}{{else}}{{trans "Find Your Order"}}{{/if}}</a>
     </td></tr>
 </table>
 
 <!-- Detail table -->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;">
-    <tr><td style="font-size:13px;font-weight:600;color:#0f172a;padding:0 0 12px;">{{trans "Return summary"}}</td></tr>
+    <tr><td style="font-size:13px;font-weight:600;color:#0f172a;padding:0 0 12px;">{{trans "Withdrawal Summary"}}</td></tr>
     <tr><td style="border-top:1px solid #e5e7eb;padding-top:12px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
-                <td style="padding:6px 0;font-size:12px;color:#6b7280;width:50%;">{{trans "Return number"}}</td>
+                <td style="padding:6px 0;font-size:12px;color:#6b7280;width:50%;">{{trans "Withdrawal number"}}</td>
                 <td style="padding:6px 0;font-size:13px;color:#0f172a;text-align:right;font-weight:600;">{{var request_increment_id}}</td>
             </tr>
             <tr>
@@ -67,7 +67,7 @@
             </tr>
             <tr>
                 <td style="padding:6px 0;font-size:12px;color:#6b7280;">{{trans "Status"}}</td>
-                <td style="padding:6px 0;font-size:13px;text-align:right;"><span style="display:inline-block;background:#fef3c7;color:#92400e;font-size:11px;font-weight:600;padding:3px 10px;border-radius:10px;">{{trans "In progress"}}</span></td>
+                <td style="padding:6px 0;font-size:13px;text-align:right;"><span style="display:inline-block;background:#fef3c7;color:#92400e;font-size:11px;font-weight:600;padding:3px 10px;border-radius:10px;">{{trans "In Progress"}}</span></td>
             </tr>
         </table>
     </td></tr>
@@ -81,7 +81,7 @@
         <td valign="top" style="padding:14px 12px 14px 18px;width:36px;font-size:18px;color:#1d4ed8;">&#9432;</td>
         <td style="padding:14px 18px 14px 0;font-size:13px;color:#1e3a8a;line-height:1.5;">
             <strong>{{trans "What happens next?"}}</strong><br />
-            {{trans "We'll inspect your return and notify you once approved. We refund you no later than 14 days after we received your withdrawal. We may wait until we have the items back or you have shown that you sent them, whichever comes first. The refund goes to your original payment method."}}
+            {{trans "We'll inspect the items you send back and notify you once approved. We refund you no later than 14 days after we received your withdrawal. We may wait until we have the items back or you have shown that you sent them, whichever comes first. The refund goes to your original payment method."}}
         </td>
     </tr>
 </table>

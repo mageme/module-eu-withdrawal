@@ -46,11 +46,13 @@ interface RequestInterface
     public const TAX_REFUND               = 'tax_refund';
     public const TOTAL_REFUND             = 'total_refund';
     public const SUBMITTED_AT             = 'submitted_at';
+    public const LINK_REQUESTED_AT        = 'link_requested_at';
     public const ACKNOWLEDGED_AT          = 'acknowledged_at';
     public const RECEIPT_STATUS           = 'receipt_status';
     public const RECEIPT_SEND_ATTEMPTS    = 'receipt_send_attempts';
     public const RECEIPT_NEXT_SEND_AT     = 'receipt_next_send_at';
     public const RECEIPT_LAST_ERROR       = 'receipt_last_error';
+    public const RECEIPT_RESEND_REQUESTED = 'receipt_resend_requested';
     public const PERIOD_END_AT            = 'period_end_at';
     public const ANONYMISED_AT            = 'anonymised_at';
     public const REFUND_CREDITMEMO_ID     = 'refund_creditmemo_id';
@@ -212,6 +214,9 @@ interface RequestInterface
     /** Set submitted at. */
     public function setSubmittedAt(string $submittedAt): self;
 
+    /** When the guest lookup link behind this request was requested (UTC 'Y-m-d H:i:s'), or null. */
+    public function getLinkRequestedAt(): ?string;
+
     /** Get acknowledged at. */
     public function getAcknowledgedAt(): ?string;
 
@@ -241,6 +246,9 @@ interface RequestInterface
 
     /** Set receipt last error. */
     public function setReceiptLastError(?string $receiptLastError): self;
+
+    /** Whether staff queued the receipt with Resend Receipt and its send has not ended yet. */
+    public function getReceiptResendRequested(): bool;
 
     /** Get period end at. */
     public function getPeriodEndAt(): ?string;

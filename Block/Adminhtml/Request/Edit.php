@@ -199,10 +199,8 @@ class Edit extends Container
             );
         }
 
-        // Resend receipt: available in any non-terminal state once the request
-        // exists (the receipt queue fires at submission, so there's something
-        // to resend).
-        if ($request->getSubmittedAt()) {
+        // Resend Receipt is offered for every submitted request except an anonymised one, which has no address.
+        if ($request->getSubmittedAt() && $status !== RequestInterface::STATUS_ANONYMISED) {
             $this->buttonList->add(
                 'resend_receipt',
                 [

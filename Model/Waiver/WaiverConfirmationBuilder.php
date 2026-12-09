@@ -40,14 +40,18 @@ class WaiverConfirmationBuilder
      */
     public function build(Order $order): WaiverConfirmationDto
     {
-        $digital = $this->detector->filterDigitalItems($order->getAllVisibleItems());
+        $orderId = (int) $order->getEntityId();
+        // Only lines the customer actually gave the waiver for are confirmed.
+        $digital = array_values(array_filter(
+            $this->detector->filterDigitalItems($order->getAllVisibleItems()),
+            fn ($item): bool => $this->reader->hasBothConsents($orderId, (int) $item->getItemId()),
+        ));
         if (empty($digital)) {
             throw new WaiverMissingException(
                 __('No digital items on order %1', $order->getIncrementId())
             );
         }
 
-        $orderId = (int) $order->getEntityId();
         $grouped = $this->reader->findEventsForOrder($orderId);
         $locale = (string) $this->storeManager->getStore($order->getStoreId())
             ->getConfig('general/locale/code');
@@ -62,7 +66,11 @@ class WaiverConfirmationBuilder
         if ($persistedSnapshot !== null) {
             [$consentText, $ackText] = $this->splitSnapshot($persistedSnapshot);
         } else {
-            $texts = $this->resolver->resolve($locale, $jurisdiction !== '' ? $jurisdiction : '__eu_generic__');
+            $texts = $this->resolver->resolve(
+                $locale,
+                $jurisdiction !== '' ? $jurisdiction : '__eu_generic__',
+                (int) $order->getStoreId()
+            );
             $consentText = (string) $texts['consent'];
             $ackText = (string) $texts['acknowledgment'];
         }

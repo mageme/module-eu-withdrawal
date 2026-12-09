@@ -63,6 +63,12 @@
               type="html"
               module="MageMe_EUWithdrawal"
               area="adminhtml"/>
+    <template id="mageme_eu_withdrawal_waiver_dlq_alert"
+              label="MageMe EU Withdrawal — Digital Waiver Confirmation DLQ Alert"
+              file="waiver_dlq_alert.html"
+              type="html"
+              module="MageMe_EUWithdrawal"
+              area="adminhtml"/>
     <!-- Admin alert: new request submitted (merchant-facing). ID follows
          Magento's `Source\Email\Template` path-convention:
          section_group_subgroup_field → str_replace('/', '_'). -->

@@ -10,19 +10,30 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
 ?>
 <section class="mm-eu-w-step1a">
     <div class="mm-eu-w-card mm-eu-w-card--centered">
-        <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Find your order')) ?></h2>
+        <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Find Your Order')) ?></h2>
         <p class="mm-eu-w-card-subtitle">
-            <?= $escaper->escapeHtml(__('Enter the details you used during checkout to start a return or withdrawal.')) ?>
+            <?= $escaper->escapeHtml(__('Enter the details you used during checkout to start a withdrawal.')) ?>
         </p>
         <?php if ($block->isLookupFailed()): ?>
-            <div class="mm-eu-w-banner mm-eu-w-banner--error">
-                <?= $escaper->escapeHtml(__('We could not find an order matching that email. Double-check your order number and email address.')) ?>
+            <div role="alert" class="mm-eu-w-banner mm-eu-w-banner--error">
+                <span class="mm-eu-w-banner-text">
+                    <?= $escaper->escapeHtml(__('We could not find an order matching that email. Double-check your order number and email address.')) ?>
+                    <?= /* @noEscape */ strtr($escaper->escapeHtml($block->getLookupFailureHint()), [
+                        '%1' => '<a href="' . $escaper->escapeUrl($block->getSupportUrl()) . '">',
+                        '%2' => '</a>',
+                    ]) ?>
+                </span>
+            </div>
+        <?php endif; ?>
+        <?php if ($block->isLookupThrottled()): ?>
+            <div role="alert" class="mm-eu-w-banner mm-eu-w-banner--error">
+                <span class="mm-eu-w-banner-text"><?= $escaper->escapeHtml(__('Too many attempts from your connection. Please try again later or contact us.')) ?></span>
             </div>
         <?php endif; ?>
         <form class="mm-eu-w-find-form" method="post" action="<?= $escaper->escapeUrl($block->getFormAction()) ?>">
             <?= /* @noEscape */ $block->getBlockHtml('formkey') ?>
             <div class="mm-eu-w-field">
-                <label for="mm-eu-w-order-id"><?= $escaper->escapeHtml(__('Order number')) ?></label>
+                <label for="mm-eu-w-order-id"><?= $escaper->escapeHtml(__('Order Number')) ?></label>
                 <input id="mm-eu-w-order-id" type="text" name="order_id" required
                        placeholder="<?= $escaper->escapeHtmlAttr(__('e.g. 12345')) ?>">
                 <small class="mm-eu-w-field-help">
@@ -30,7 +41,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
                 </small>
             </div>
             <div class="mm-eu-w-field">
-                <label for="mm-eu-w-email"><?= $escaper->escapeHtml(__('Email address')) ?></label>
+                <label for="mm-eu-w-email"><?= $escaper->escapeHtml(__('Email Address')) ?></label>
                 <input id="mm-eu-w-email" type="email" name="email" required
                        placeholder="<?= $escaper->escapeHtmlAttr(__('you@example.com')) ?>">
                 <small class="mm-eu-w-field-help">
@@ -39,7 +50,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
                 </small>
             </div>
             <button type="submit" class="mm-eu-w-btn mm-eu-w-btn--primary mm-eu-w-btn--block">
-                <?= $escaper->escapeHtml(__('Find my order')) ?>
+                <?= $escaper->escapeHtml(__('Find My Order')) ?>
             </button>
             <?= /* @noEscape */ $block->renderReCaptcha() ?>
         </form>
@@ -47,7 +58,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
     <div class="mm-eu-w-banner mm-eu-w-banner--info">
         <span class="mm-eu-w-banner-icon" aria-hidden="true"><?= /* @noEscape */ $svgInfo ?></span>
         <span class="mm-eu-w-banner-text">
-            <?= $escaper->escapeHtml(__('You have the right to withdraw from your purchase within %1 days of receiving your order, without giving any reason.', $block->getWithdrawalPeriodDays())) ?>
+            <?= $escaper->escapeHtml(__('You have %1 days from the day you received your order to withdraw from the contract without giving a reason.', $block->getWithdrawalPeriodDays())) ?>
         </span>
     </div>
     <div class="mm-eu-w-help-footer">
@@ -55,7 +66,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
             <?= $escaper->escapeHtml(__('Need help finding your order?')) ?>
         </span>
         <a class="mm-eu-w-help-link" href="<?= $escaper->escapeUrl($block->getSupportUrl()) ?>">
-            <?= $escaper->escapeHtml(__('Contact support')) ?>
+            <?= $escaper->escapeHtml(__('Contact Support')) ?>
         </a>
     </div>
 </section>

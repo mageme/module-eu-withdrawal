@@ -8,25 +8,33 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Controller\Withdraw;
 
 use MageMe\EUWithdrawal\Api\Token\MagicLinkServiceInterface;
-use MageMe\EUWithdrawal\Model\Scope\WithdrawalScope;
-use MageMe\EUWithdrawal\Model\Lookup\OrderLookupByIncrementId;
-use MageMe\EUWithdrawal\Model\Security\LookupRateLimitGuard;
+use MageMe\EUWithdrawal\Model\Lookup\GuestLookupDecision;
+use MageMe\EUWithdrawal\Model\Lookup\GuestOrderLookupService;
 use MageMe\EUWithdrawal\Model\Security\ResponseTimer;
 use MageMe\EUWithdrawal\Model\Session as WithdrawalSession;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Controller\Result\RedirectFactory;
 use Magento\Framework\Controller\ResultInterface;
-use Magento\Framework\Message\ManagerInterface;
 
 /**
  * Step 1a guest-lookup handler. Verifies that (order_id, email) actually
- * belong together before forwarding the guest to step 2. Always pads the
- * response so success and failure take the same time (anti-enumeration:
+ * belong together before forwarding the guest to step 2. Pads every checked
+ * attempt so success and failure take the same time (anti-enumeration:
  * an attacker probing the endpoint can't tell whether an email-order pair
  * matches). On mismatch we redirect back to step 1a with `?lookup=fail`
  * so the template can surface a single, deliberately-vague banner.
- * A verified order outside the configured country scope gets a flash error and returns to step 1a without a session binding.
+ * An attempt over the per-IP limit is refused before any order is read and goes to `?lookup=throttled` at once; its
+ * own message tells the visitor to wait, under any setting.
+ * A matching order outside the withdrawal scope gets the same padded
+ * `?lookup=fail` as a mismatch (or, where the confirmation applies, the same
+ * `?lookup=sent` as every other attempt), so the answer never confirms that
+ * an order number and an email belong together.
+ * While the email confirmation is required, every attempt within the limit, matched or not,
+ * goes to `?lookup=sent` with no order, token or session mark: the order
+ * opens only through the link mailed to its address. On a website that does
+ * not require it, the same holds for a number of an order of a deleted store
+ * view while any website requires it.
  */
 class Lookup implements HttpPostActionInterface
 {
@@ -35,24 +43,18 @@ class Lookup implements HttpPostActionInterface
      *
      * @param HttpRequest $request
      * @param RedirectFactory $redirectFactory
-     * @param OrderLookupByIncrementId $orderLookup
+     * @param GuestOrderLookupService $guestOrderLookup
      * @param ResponseTimer $responseTimer
      * @param MagicLinkServiceInterface $magicLinkService
      * @param WithdrawalSession $withdrawalSession
-     * @param WithdrawalScope $withdrawalScope
-     * @param ManagerInterface $messageManager
-     * @param LookupRateLimitGuard $rateLimitGuard
      */
     public function __construct(
         private readonly HttpRequest $request,
         private readonly RedirectFactory $redirectFactory,
-        private readonly OrderLookupByIncrementId $orderLookup,
+        private readonly GuestOrderLookupService $guestOrderLookup,
         private readonly ResponseTimer $responseTimer,
         private readonly MagicLinkServiceInterface $magicLinkService,
         private readonly WithdrawalSession $withdrawalSession,
-        private readonly WithdrawalScope $withdrawalScope,
-        private readonly ManagerInterface $messageManager,
-        private readonly LookupRateLimitGuard $rateLimitGuard,
     ) {
     }
 
@@ -74,30 +76,20 @@ class Lookup implements HttpPostActionInterface
             return $redirect->setPath('withdraw-contract');
         }
 
-        // Per-IP brute-force cap. A throttled attempt returns the exact same
-        // padded `?lookup=fail` response as a genuine mismatch, so the limit
-        // itself leaks nothing about whether the order/email pair exists.
-        if (!$this->rateLimitGuard->allow()) {
-            $this->responseTimer->pad(200);
-            return $redirect->setPath(
-                'withdraw-contract',
-                ['_query' => ['lookup' => 'fail']],
-            );
-        }
+        $decision = $this->guestOrderLookup->decide($orderId, $email);
 
-        $order = $this->orderLookup->find($orderId);
-        $matches = $order !== null
-            && strcasecmp((string) $order->getCustomerEmail(), $email) === 0;
+        if ($decision->status === GuestLookupDecision::THROTTLED) {
+            return $redirect->setPath('withdraw-contract', ['_query' => ['lookup' => 'throttled']]);
+        }
 
         $this->responseTimer->pad(200);
 
-        if ($matches) {
-            if (!$this->withdrawalScope->orderInScope($order)) {
-                $this->messageManager->addErrorMessage(
-                    __('Self-service withdrawal is not available for this order.')
-                );
-                return $redirect->setPath('withdraw-contract');
-            }
+        if ($decision->status === GuestLookupDecision::CONFIRMATION_REQUESTED) {
+            return $redirect->setPath('withdraw-contract', ['_query' => ['lookup' => 'sent']]);
+        }
+
+        $order = $decision->order;
+        if ($decision->status === GuestLookupDecision::GRANTED && $order !== null) {
             // Mark the order verified in the guest session. The Pro
             // MagicLinkService also issues a ?t= URL token here (Pro, 30-day default) so
             // the binding survives browser-tab loss; the base module NoOp

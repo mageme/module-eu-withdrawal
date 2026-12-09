@@ -10,15 +10,16 @@ namespace MageMe\EUWithdrawal\Model\Mail;
 use MageMe\EUWithdrawal\Api\Data\RequestInterface;
 use MageMe\EUWithdrawal\Block\Email\ItemsTableFactory;
 use MageMe\EUWithdrawal\Block\Email\LayoutFactory;
+use MageMe\EUWithdrawal\Model\Email\WithdrawalLink;
+use MageMe\EUWithdrawal\Model\Frontend\HeadlessUrlBuilder;
 use MageMe\EUWithdrawal\Model\Frontend\PeriodDaysConfigReader;
 use MageMe\EUWithdrawal\Model\Frontend\RouteResolver;
 use MageMe\EUWithdrawal\Model\Receipt\ReceiptBuilder;
 use Magento\Framework\App\Area;
-use Magento\Framework\Locale\ResolverInterface as LocaleResolver;
 use Magento\Framework\Mail\Template\TransportBuilder;
-use Magento\Framework\TranslateInterface;
+use Magento\Framework\Mail\TransportInterface;
+use Magento\Framework\UrlInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
-use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -50,15 +51,14 @@ class StatusChangeNotifier
      * @param ReceiptBuilder $receiptBuilder
      * @param OrderRepositoryInterface $orderRepository
      * @param StoreManagerInterface $storeManager
-     * @param Emulation $emulation
+     * @param MailScope $mailScope
      * @param EmailDataResolver $emailData
      * @param EmailConfig $emailConfig
      * @param LoggerInterface $logger
-     * @param LocaleResolver $localeResolver
-     * @param TranslateInterface $translate
      * @param RouteResolver $routeResolver
      * @param CustomerViewUrlResolver $customerViewUrl
      * @param PeriodDaysConfigReader $periodDays
+     * @param HeadlessUrlBuilder $headlessUrl
      */
     public function __construct(
         private readonly TransportBuilder $transportBuilder,
@@ -67,15 +67,14 @@ class StatusChangeNotifier
         private readonly ReceiptBuilder $receiptBuilder,
         private readonly OrderRepositoryInterface $orderRepository,
         private readonly StoreManagerInterface $storeManager,
-        private readonly Emulation $emulation,
+        private readonly MailScope $mailScope,
         private readonly EmailDataResolver $emailData,
         private readonly EmailConfig $emailConfig,
         private readonly LoggerInterface $logger,
-        private readonly LocaleResolver $localeResolver,
-        private readonly TranslateInterface $translate,
         private readonly RouteResolver $routeResolver,
         private readonly CustomerViewUrlResolver $customerViewUrl,
         private readonly PeriodDaysConfigReader $periodDays,
+        private readonly HeadlessUrlBuilder $headlessUrl,
     ) {
     }
 
@@ -106,31 +105,12 @@ class StatusChangeNotifier
             return;
         }
 
-        $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
-        $customerLocale = (string) $request->getLocale();
-        if ($customerLocale !== '') {
-            $this->localeResolver->setLocale($customerLocale);
-            $this->translate->setLocale($customerLocale);
-            $this->translate->loadData(Area::AREA_FRONTEND, true);
-        }
         try {
-            $vars = $this->buildVars($request, $context, $storeId, $type);
-
-            $this->transportBuilder
-                ->setTemplateIdentifier($template)
-                ->setTemplateOptions([
-                    'area'  => Area::AREA_FRONTEND,
-                    'store' => $storeId,
-                ])
-                ->setTemplateVars($vars)
-                ->setFromByScope('support', $storeId)
-                ->addTo((string) $request->getCustomerEmail());
-
-            foreach ($this->emailConfig->getBccList($type, $storeId) as $bcc) {
-                $this->transportBuilder->addBcc($bcc);
-            }
-
-            $this->transportBuilder->getTransport()->sendMessage();
+            $this->mailScope->send(
+                $storeId,
+                (string) $request->getLocale(),
+                fn (): TransportInterface => $this->buildTransport($request, $context, $storeId, $type, $template),
+            );
         } catch (\Throwable $e) {
             $this->logger->warning(
                 'EUWithdrawal status-change notification failed: ' . $e->getMessage(),
@@ -140,9 +120,43 @@ class StatusChangeNotifier
                     'template'   => $template,
                 ],
             );
-        } finally {
-            $this->emulation->stopEnvironmentEmulation();
         }
+    }
+
+    /**
+     * Build the email in the request's store scope.
+     *
+     * @param RequestInterface $request
+     * @param array $context
+     * @param int $storeId
+     * @param string $type
+     * @param string $template
+     * @return TransportInterface
+     */
+    private function buildTransport(
+        RequestInterface $request,
+        array $context,
+        int $storeId,
+        string $type,
+        string $template,
+    ): TransportInterface {
+        $vars = $this->buildVars($request, $context, $storeId, $type);
+
+        $this->transportBuilder
+            ->setTemplateIdentifier($template)
+            ->setTemplateOptions([
+                'area'  => Area::AREA_FRONTEND,
+                'store' => $storeId,
+            ])
+            ->setTemplateVars($vars)
+            ->setFromByScope('support', $storeId)
+            ->addTo((string) $request->getCustomerEmail());
+
+        foreach ($this->emailConfig->getBccList($type, $storeId) as $bcc) {
+            $this->transportBuilder->addBcc($bcc);
+        }
+
+        return $this->transportBuilder->getTransport();
     }
 
     /**
@@ -186,7 +200,7 @@ class StatusChangeNotifier
         }
 
         $store = $this->storeManager->getStore($storeId);
-        $baseUrl = rtrim($store->getBaseUrl(), '/');
+        $baseUrl = rtrim($store->getBaseUrl(UrlInterface::URL_TYPE_LINK, $store->isFrontUrlSecure() ?: null), '/');
 
         $itemsTable = $this->itemsTableFactory->create();
         $itemsTable->setData('store_id', $storeId);
@@ -195,33 +209,37 @@ class StatusChangeNotifier
 
         $orderId = (int) $request->getOrderId();
         $orderCurrency = null;
+        $orderNumber = '';
         try {
             if ($orderId > 0) {
-                $orderCurrency = (string) $this->orderRepository->get($orderId)->getOrderCurrencyCode();
+                $order = $this->orderRepository->get($orderId);
+                $orderCurrency = (string) $order->getOrderCurrencyCode();
+                $orderNumber = (string) $order->getIncrementId();
             }
         } catch (\Throwable) {
             // ignore — formatPrice falls back to store currency
         }
 
-        // CTA target depends on email type:
+        // CTA target depends on email type (a headless storefront URL replaces the Magento page when set):
         //  - approved          → order page (registered) / withdrawal entry (guest)
-        //  - cancelled_admin   → /withdraw-contract/ ("Submit a new request")
-        //  - cancelled_self    → /sales/order/history/ ("Back to my orders")
+        //  - cancelled_admin   → /withdraw-contract/ ("Submit a new request"); headless: Withdrawal Page URL, no token
+        //  - cancelled_self    → /sales/order/history/ ("Back to my orders"); headless: Order View URL
         //  - other             → order page (closest thing to "your request")
-        $viewUrl = match ($type) {
-            EmailConfig::TYPE_CANCELLED_ADMIN => $this->routeResolver->rewriteCanonical(
-                $baseUrl . '/' . RouteResolver::CANONICAL_FRONT_NAME . '/',
-                $storeId,
+        $isAccountHolder = ((int) $request->getCustomerId()) > 0;
+        $viewLink = match (true) {
+            $type === EmailConfig::TYPE_CANCELLED_ADMIN => new WithdrawalLink(
+                $this->headlessUrl->withdrawalPage($storeId, $orderNumber)
+                    ?? $this->routeResolver->rewriteCanonical(
+                        $baseUrl . '/' . RouteResolver::CANONICAL_FRONT_NAME . '/',
+                        $storeId,
+                    ),
+                false,
             ),
-            EmailConfig::TYPE_CANCELLED_SELF  => ((int) $request->getCustomerId()) > 0
-                ? $baseUrl . '/sales/order/history/'
-                : $this->customerViewUrl->resolveForCustomer(
-                    $orderId,
-                    $request->getCustomerId(),
-                    $storeId,
-                    $baseUrl,
-                ),
-            default => $this->customerViewUrl->resolveForCustomer(
+            $type === EmailConfig::TYPE_CANCELLED_SELF && $isAccountHolder => new WithdrawalLink(
+                $this->headlessUrl->orderView($storeId, $orderId, $orderNumber) ?? $baseUrl . '/sales/order/history/',
+                true,
+            ),
+            default => $this->customerViewUrl->resolveLinkForCustomer(
                 $orderId,
                 $request->getCustomerId(),
                 $storeId,
@@ -231,12 +249,8 @@ class StatusChangeNotifier
 
         // The CTA label follows the destination. Self-cancellation sends account holders to
         // their order history; a guest's link — tokened or not — is not that page, so the
-        // account is what decides. The other types land on the request when the URL is personal.
-        $viewIsPersonal = match ($type) {
-            EmailConfig::TYPE_CANCELLED_ADMIN => false,
-            EmailConfig::TYPE_CANCELLED_SELF  => ((int) $request->getCustomerId()) > 0,
-            default => $this->customerViewUrl->isPersonalView($viewUrl, $request->getCustomerId()),
-        };
+        // account is what decides. The other types land on the request when the link is personal.
+        $viewIsPersonal = $type === EmailConfig::TYPE_CANCELLED_SELF ? $isAccountHolder : $viewLink->personal;
 
         $refundTotal = $dto !== null ? (string) ($dto->refund['total'] ?? '0.00') : '0.00';
 
@@ -269,12 +283,15 @@ class StatusChangeNotifier
             'denial_reason'            => (string) ($context['denial_reason'] ?? $context['legal_basis'] ?? ''),
             'admin_note'               => (string) ($context['note'] ?? ''),
             'period_days'              => $this->periodDays->getDays($storeId),
-            'view_url'                 => $viewUrl,
+            'view_url'                 => $viewLink->url,
             'view_is_personal'         => $viewIsPersonal,
             'support_email'            => $layout->getSupportEmail(),
             'contact_page_url'         => $layout->getContactUrl(),
             'store_name'               => $layout->getStoreName(),
-            'store_url'                => $store->getBaseUrl(),
+            'store_url'                => $store->getBaseUrl(
+                UrlInterface::URL_TYPE_LINK,
+                $store->isFrontUrlSecure() ?: null,
+            ),
             'items'                    => $dto !== null ? $dto->items : [],
         ];
     }
@@ -290,10 +307,16 @@ class StatusChangeNotifier
         $orderId = (int) $request->getOrderId();
         if ($orderId > 0) {
             try {
-                return (int) $this->orderRepository->get($orderId)->getStoreId();
+                $orderStoreId = (int) $this->orderRepository->get($orderId)->getStoreId();
+                if ($orderStoreId > 0) {
+                    return $orderStoreId;
+                }
             } catch (\Throwable) {
                 // fall through
             }
+        }
+        if ((int) $request->getStoreId() > 0) {
+            return (int) $request->getStoreId();
         }
         return (int) ($this->storeManager->getDefaultStoreView()?->getId() ?? 0);
     }

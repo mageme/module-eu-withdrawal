@@ -13,6 +13,7 @@ use MageMe\EUWithdrawal\Model\Request\Exception\DenialReasonRequiredException;
 use MageMe\EUWithdrawal\Model\Request\Exception\InvalidTransitionException;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Event\ManagerInterface as EventManagerInterface;
+use Psr\Log\LoggerInterface;
 
 class StatusMachine implements StatusMachineInterface
 {
@@ -36,10 +37,12 @@ class StatusMachine implements StatusMachineInterface
      *
      * @param EventManagerInterface $eventManager
      * @param ResourceConnection $resource
+     * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly EventManagerInterface $eventManager,
         private readonly ResourceConnection $resource,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -139,7 +142,21 @@ class StatusMachine implements StatusMachineInterface
         if (!empty($context['customer_id'])) {
             $payload['customer_id'] = $context['customer_id'];
         }
-        $this->eventManager->dispatch(self::AUDIT_EVENT, $payload);
+        try {
+            $this->eventManager->dispatch(self::AUDIT_EVENT, $payload);
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                sprintf(
+                    'EUWithdrawal: %s failed after request %d moved from %s to %s: %s',
+                    self::AUDIT_EVENT,
+                    (int) $request->getRequestId(),
+                    $from,
+                    $toStatus,
+                    $e->getMessage(),
+                ),
+                ['exception' => $e],
+            );
+        }
 
         return $request;
     }

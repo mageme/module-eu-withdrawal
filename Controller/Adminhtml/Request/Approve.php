@@ -57,7 +57,7 @@ class Approve extends Action implements HttpPostActionInterface
                     'user_agent' => (string) $this->getRequest()->getHeader('User-Agent'),
                 ],
             );
-            $this->messageManager->addSuccessMessage((string) __('Request #%1 approved.', $id));
+            $this->messageManager->addSuccessMessage((string) __('Request #%1 approved.', ($request->getIncrementId() ?: (string) $id)));
         } catch (NoSuchEntityException) {
             $this->messageManager->addErrorMessage((string) __('Request #%1 not found.', $id));
         } catch (InvalidTransitionException $e) {

@@ -11,9 +11,9 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
 ?>
 <section class="mm-eu-w-step1b">
     <div class="mm-eu-w-card">
-        <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Select an order')) ?></h2>
+        <h2 class="mm-eu-w-card-title"><?= $escaper->escapeHtml(__('Select an Order')) ?></h2>
         <p class="mm-eu-w-card-subtitle">
-            <?= $escaper->escapeHtml(__('Choose an order from your history to start a return or withdrawal.')) ?>
+            <?= $escaper->escapeHtml(__('Choose an order from your history to start a withdrawal.')) ?>
         </p>
         <?php if (empty($orders)): ?>
             <div class="mm-eu-w-empty">
@@ -24,7 +24,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
                     )) ?>
                 </p>
                 <a class="mm-eu-w-link" href="<?= $escaper->escapeUrl($block->getOrderHistoryUrl()) ?>">
-                    <?= $escaper->escapeHtml(__('View all my orders')) ?>
+                    <?= $escaper->escapeHtml(__('View All My Orders')) ?>
                 </a>
             </div>
         <?php else: ?>
@@ -42,7 +42,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
                                 <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.7s" repeatCount="indefinite"/>
                             </circle>
                         </svg>
-                        <span><?= $escaper->escapeHtml(__('Show more orders')) ?></span>
+                        <span><?= $escaper->escapeHtml(__('Show More Orders')) ?></span>
                     </a>
                 </div>
             <?php endif; ?>
@@ -51,7 +51,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
     <div class="mm-eu-w-banner mm-eu-w-banner--info">
         <span class="mm-eu-w-banner-icon" aria-hidden="true"><?= /* @noEscape */ $svgInfo ?></span>
         <span class="mm-eu-w-banner-text">
-            <?= $escaper->escapeHtml(__('You have the right to withdraw from your purchase within %1 days of receiving your order, without giving any reason.', $block->getWithdrawalPeriodDays())) ?>
+            <?= $escaper->escapeHtml(__('You have %1 days from the day you received your order to withdraw from the contract without giving a reason.', $block->getWithdrawalPeriodDays())) ?>
         </span>
     </div>
 </section>

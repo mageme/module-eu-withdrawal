@@ -20,7 +20,6 @@
             "receipt_snapshot": true,
             "pro_rata_refund": true,
             "submitted_at": true,
-            "confirmed_at": true,
             "acknowledged_at": true,
             "period_end_at": true,
             "anonymised_at": true,
@@ -30,6 +29,7 @@
             "receipt_send_attempts": true,
             "receipt_next_send_at": true,
             "receipt_last_error": true,
+            "receipt_resend_requested": true,
             "status_change_note": true,
             "status_change_legal_basis": true,
             "status_change_actor": true,
@@ -48,7 +48,8 @@
             "refund_lease_until": true,
             "refund_lease_holder": true,
             "refund_lease_token": true,
-            "refund_outcome_unknown_at": true
+            "refund_outcome_unknown_at": true,
+            "link_requested_at": true
         },
         "index": {
             "MM_EU_WITHDRAWAL_REQUEST_ORDER_ID": true,

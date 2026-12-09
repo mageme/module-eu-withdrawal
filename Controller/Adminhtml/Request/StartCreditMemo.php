@@ -20,7 +20,10 @@ use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
 use Magento\Sales\Api\CreditmemoRepositoryInterface;
+use Magento\Sales\Api\Data\OrderInterface;
+use Magento\Sales\Api\InvoiceRepositoryInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
+use Magento\Sales\Model\Order\Payment;
 
 /**
  * Pre-fills Magento's native "New Credit Memo" form with the items + qtys
@@ -66,6 +69,7 @@ class StartCreditMemo extends Action implements HttpGetActionInterface
      * @param InterruptedAutoMemo $interruptedAutoMemo
      * @param CreditmemoRepositoryInterface $creditmemoRepository
      * @param TimezoneInterface $timezone
+     * @param InvoiceRepositoryInterface $invoiceRepository
      */
     public function __construct(
         Context $context,
@@ -75,6 +79,7 @@ class StartCreditMemo extends Action implements HttpGetActionInterface
         private readonly InterruptedAutoMemo $interruptedAutoMemo,
         private readonly CreditmemoRepositoryInterface $creditmemoRepository,
         private readonly TimezoneInterface $timezone,
+        private readonly InvoiceRepositoryInterface $invoiceRepository,
     ) {
         parent::__construct($context);
     }
@@ -206,15 +211,30 @@ class StartCreditMemo extends Action implements HttpGetActionInterface
             );
         }
 
+        if ($prefill->deliveryOnAnotherInvoice) {
+            $this->messageManager->addNoticeMessage(
+                (string) __('This invoice does not include the shipping. Refund the shipping with a credit memo for the invoice that includes it.')
+            );
+        }
+
         $creditmemoData = $this->buildCreditmemoData($prefill);
 
         $query = ['creditmemo' => $creditmemoData, self::REQUEST_PARAM => $id];
         if (!$recordsOffline) {
+            $number = $request->getIncrementId() ?? $id;
             $this->messageManager->addSuccessMessage(
-                (string) __(
-                    'Pre-filled credit memo for withdrawal #%1 — review the qtys + shipping refund below, then click Refund Online or Refund Offline.',
-                    $request->getIncrementId() ?? $id,
-                )
+                $this->canRefundOnline($order, $prefill->invoiceId)
+                    ? (string) __(
+                        'Pre-filled credit memo for withdrawal #%1 — review the qtys + shipping refund below, then click %2 or %3.',
+                        $number,
+                        __('Refund'),
+                        __('Refund Offline'),
+                    )
+                    : (string) __(
+                        'Pre-filled credit memo for withdrawal #%1 — review the qtys + shipping refund below, then click %2.',
+                        $number,
+                        __('Refund Offline'),
+                    )
             );
         } else {
             $query[self::OFFLINE_RECORD_PARAM] = 1;
@@ -255,22 +275,40 @@ class StartCreditMemo extends Action implements HttpGetActionInterface
         }
 
         // Art. 13(2) — refund the basic outbound delivery on a full withdrawal.
-        // When it is owed (shippingAmount === null) omit shipping_amount so
-        // Magento's own credit memo refunds the full remaining carriage — its
-        // Shipping/Discount/Tax collectors apply the shipping discount, tax and
-        // any prior partial shipping refund. A supplied gross figure would instead
-        // be re-prorated (and, on ex-tax stores, over-refunded or blocked).
-        // Suppress delivery (0) when no shipping refund is owed. Admin can still
-        // adjust on the credit memo screen.
+        // When it is owed the prefill carries core's own maximum for the delivery
+        // left, in the terms the store's shipping display makes core read it, so
+        // core refunds all of it; 0 when no shipping refund is owed. Admin can
+        // still adjust on the credit memo screen.
         $data = [
             'items'               => $items,
             'adjustment_positive' => '0',
             'adjustment_negative' => '0',
         ];
         if ($prefill->shippingAmount !== null) {
-            $data['shipping_amount'] = '0';
+            $data['shipping_amount'] = (string) $prefill->shippingAmount;
         }
 
         return $data;
+    }
+
+    /**
+     * Whether the credit memo form offers the online Refund button: the payment method refunds online and the
+     * invoice carries a payment transaction, as Magento's credit memo form decides.
+     *
+     * @param OrderInterface $order
+     * @param int $invoiceId
+     * @return bool
+     */
+    private function canRefundOnline(OrderInterface $order, int $invoiceId): bool
+    {
+        $payment = $order->getPayment();
+        if (!$payment instanceof Payment || !$payment->canRefund()) {
+            return false;
+        }
+        try {
+            return (string) $this->invoiceRepository->get($invoiceId)->getTransactionId() !== '';
+        } catch (NoSuchEntityException) {
+            return false;
+        }
     }
 }

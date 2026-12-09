@@ -56,7 +56,8 @@ class Layout extends Template
      */
     public function getStoreUrl(): string
     {
-        return $this->_storeManager->getStore($this->resolveStoreId())->getBaseUrl();
+        $store = $this->_storeManager->getStore($this->resolveStoreId());
+        return $store->getBaseUrl(UrlInterface::URL_TYPE_LINK, $store->isFrontUrlSecure() ?: null);
     }
 
     /**
@@ -74,8 +75,8 @@ class Layout extends Template
         if ($logo === '') {
             return null;
         }
-        $base = $this->_storeManager->getStore($this->resolveStoreId())
-            ->getBaseUrl(UrlInterface::URL_TYPE_MEDIA);
+        $store = $this->_storeManager->getStore($this->resolveStoreId());
+        $base = $store->getBaseUrl(UrlInterface::URL_TYPE_MEDIA, $store->isFrontUrlSecure() ?: null);
         return rtrim($base, '/') . '/email/logo/' . $logo;
     }
 

@@ -85,4 +85,16 @@
         <observer name="mageme_eu_withdrawal_record_delivery_anchor"
                   instance="MageMe\EUWithdrawal\Observer\RecordDeliveryAnchor"/>
     </event>
+    <event name="store_delete">
+        <observer name="mageme_eu_withdrawal_move_requests_of_deleted_store"
+                  instance="MageMe\EUWithdrawal\Observer\MoveRequestsOfDeletedStore"/>
+    </event>
+    <event name="store_group_delete">
+        <observer name="mageme_eu_withdrawal_move_requests_of_deleted_store"
+                  instance="MageMe\EUWithdrawal\Observer\MoveRequestsOfDeletedStore"/>
+    </event>
+    <event name="website_delete_after">
+        <observer name="mageme_eu_withdrawal_move_requests_of_deleted_store"
+                  instance="MageMe\EUWithdrawal\Observer\MoveRequestsOfDeletedStore"/>
+    </event>
 </config>

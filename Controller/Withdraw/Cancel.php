@@ -7,11 +7,10 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Controller\Withdraw;
 
-use MageMe\EUWithdrawal\Api\Data\RequestInterface;
-use MageMe\EUWithdrawal\Api\RequestRepositoryInterface;
-use MageMe\EUWithdrawal\Api\Request\StatusMachineInterface;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
-use MageMe\EUWithdrawal\Model\Request\Exception\InvalidTransitionException;
+use MageMe\EUWithdrawal\Model\Request\Exception\RequestNotCancellableException;
+use MageMe\EUWithdrawal\Model\Request\RequestCancellationService;
+use MageMe\EUWithdrawal\Model\Security\ClientIp;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
 use Magento\Framework\App\Request\InvalidRequestException;
@@ -20,7 +19,6 @@ use Magento\Framework\Controller\Result\RedirectFactory;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Message\ManagerInterface as MessageManager;
-use Magento\Sales\Api\OrderRepositoryInterface;
 
 /**
  * POST /withdraw-contract/withdraw/cancel/
@@ -34,10 +32,6 @@ use Magento\Sales\Api\OrderRepositoryInterface;
  */
 class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
 {
-    private const CANCELLABLE_STATUSES = [
-        RequestInterface::STATUS_PENDING,
-    ];
-
     /**
      * Constructor.
      *
@@ -45,18 +39,16 @@ class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
      * @param RedirectFactory $redirectFactory
      * @param MessageManager $messageManager
      * @param CustomerIdentityFactory $identityFactory
-     * @param RequestRepositoryInterface $requestRepository
-     * @param OrderRepositoryInterface $orderRepository
-     * @param StatusMachineInterface $statusMachine
+     * @param RequestCancellationService $cancellation
+     * @param ClientIp $clientIp
      */
     public function __construct(
         private readonly HttpRequest $request,
         private readonly RedirectFactory $redirectFactory,
         private readonly MessageManager $messageManager,
         private readonly CustomerIdentityFactory $identityFactory,
-        private readonly RequestRepositoryInterface $requestRepository,
-        private readonly OrderRepositoryInterface $orderRepository,
-        private readonly StatusMachineInterface $statusMachine,
+        private readonly RequestCancellationService $cancellation,
+        private readonly ClientIp $clientIp,
     ) {
     }
 
@@ -74,8 +66,8 @@ class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
         if ($token !== '') {
             $redirectParams['_query'] = ['t' => $token];
         }
-        // Optional same-host return URL — when the cancel was triggered from
-        // the customer order-view section, the form posts the page URL so the
+        // Optional return path — when the cancel was triggered from the
+        // customer order-view section, the form posts the page's path so the
         // redirect lands the customer back on the order view rather than the
         // generic /withdraw-contract index.
         $rawReturnUrl = trim((string) $this->request->getPost('return_url', ''));
@@ -84,89 +76,39 @@ class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
         $who = $this->identityFactory->create();
 
         try {
-            $requestEntity = $this->requestRepository->get($requestId);
+            $cancelled = $this->cancellation->cancelByCustomer(
+                $requestId,
+                $who,
+                $this->clientIp->get(),
+                (string) $this->request->getServer('HTTP_USER_AGENT'),
+            );
         } catch (NoSuchEntityException) {
             $this->messageManager->addErrorMessage(__('Withdrawal not found.'));
             return $redirect->setPath('withdraw-contract', $redirectParams);
-        }
-
-        try {
-            $order = $this->orderRepository->get($requestEntity->getOrderId());
-        } catch (NoSuchEntityException) {
-            $this->messageManager->addErrorMessage(__('Withdrawal not found.'));
-            return $redirect->setPath('withdraw-contract', $redirectParams);
-        }
-
-        if (!$who->canSeeRequest($order, (int) $requestEntity->getOrderId())) {
-            $this->messageManager->addErrorMessage(__('Withdrawal not found.'));
-            return $redirect->setPath('withdraw-contract', $redirectParams);
-        }
-
-        if (!in_array((string) $requestEntity->getStatus(), self::CANCELLABLE_STATUSES, true)) {
+        } catch (RequestNotCancellableException $e) {
             $this->messageManager->addNoticeMessage(
                 __('This withdrawal can no longer be cancelled online. Contact us if you need help.'),
             );
-            return $this->redirectToIndex($redirect, (int) $order->getEntityId(), $redirectParams);
-        }
-
-        try {
-            $this->statusMachine->transition(
-                $requestEntity,
-                RequestInterface::STATUS_CANCELLED,
-                [
-                    // Sentinel value consumed by `Observer\StatusChangeNotifier` to pick
-                    // the self-cancel email template instead of the admin-cancel one.
-                    // See `Model\Mail\StatusChangeNotifier::ACTOR_CUSTOMER_SELF`.
-                    'admin_id'    => 'customer-self',
-                    'customer_id' => $who->customerId,
-                    'ip'          => (string) $this->request->getClientIp(),
-                    'user_agent'  => (string) $this->request->getServer('HTTP_USER_AGENT'),
-                    // No `note` for customer-initiated self-cancels: there is no
-                    // input field in the storefront JS confirm prompt, so a
-                    // static literal "cancelled by customer" would just be noise
-                    // on the order-view detail card.
-                ],
-            );
-        } catch (InvalidTransitionException) {
-            $this->messageManager->addErrorMessage(__('Withdrawal not found.'));
-            return $redirect->setPath('withdraw-contract', $redirectParams);
+            return $this->redirectToIndex($redirect, $e->getOrderEntityId(), $redirectParams);
         }
 
         $this->messageManager->addSuccessMessage(
-            __('Withdrawal #%1 cancelled.', $requestEntity->getIncrementId() ?? (string) $requestId),
+            __('Withdrawal #%1 cancelled.', $cancelled->getIncrementId() ?? (string) $requestId),
         );
         if ($sameHostReturnUrl !== null) {
             return $redirect->setUrl($sameHostReturnUrl);
         }
-        return $this->redirectToIndex($redirect, (int) $order->getEntityId(), $redirectParams);
+        return $this->redirectToIndex($redirect, (int) $cancelled->getOrderId(), $redirectParams);
     }
 
     /**
-     * Accept the return URL only if it points back to the same host the
-     * request came from. Anything else is dropped silently — anti-open-redirect.
+     * Accept the return URL only as a path on this shop: one leading `/` not followed by `/` or `\`, no backslash and
+     * no control character anywhere. Anything else (another host, a scheme, a protocol-relative value) is dropped and
+     * the default redirect applies.
      */
     private function resolveSafeReturnUrl(string $rawReturnUrl): ?string
     {
-        if ($rawReturnUrl === '') {
-            return null;
-        }
-        // A leading `//` (or a backslash, which browsers normalise to `/`)
-        // makes the URL protocol-relative — an off-site target that parse_url
-        // reports as host-less and would otherwise slip through as "relative".
-        // Reject it before the host check.
-        if (str_contains($rawReturnUrl, '\\') || preg_match('#^\s*/{2,}#', $rawReturnUrl) === 1) {
-            return null;
-        }
-        $parts = parse_url($rawReturnUrl);
-        if ($parts === false || empty($parts['host'])) {
-            // Relative URL (no host) — internal by definition, accept.
-            return $rawReturnUrl;
-        }
-        $currentHost = (string) $this->request->getServer('HTTP_HOST');
-        if ($currentHost !== '' && strcasecmp($parts['host'], $currentHost) === 0) {
-            return $rawReturnUrl;
-        }
-        return null;
+        return preg_match('#^/(?![/\\\\])[^\x00-\x1f\x7f\\\\]*$#D', $rawReturnUrl) === 1 ? $rawReturnUrl : null;
     }
 
     /**

@@ -35,13 +35,13 @@ $formKey    = $block->getFormKeyValue();
                         <?php $iso = $block->getDeadlineIsoUtc();
                         $disp = $block->getDeadlineDisplay(); ?>
                         <?= /* @noEscape */ __(
-                            'You can return this order until %1.',
+                            'You can withdraw from this order until %1.',
                             '<time datetime="' . $escaper->escapeHtmlAttr((string) $iso) . '">' . $escaper->escapeHtml((string) $disp) . '</time>',
                         ) ?>
                         <span class="mm-eu-w-deadline-cite"><?= $escaper->escapeHtml(__('(Art. 11a Directive 2011/83/EU)')) ?></span>
                     </p>
                     <p class="mm-eu-w-deadline-hint">
-                        <?= $escaper->escapeHtml(__('Submit a withdrawal request to start the refund process.')) ?>
+                        <?= $escaper->escapeHtml(__('Submit a withdrawal request by this date.')) ?>
                     </p>
                 <?php elseif ($cardState === 'eligible_pending'): ?>
                     <p><?= $escaper->escapeHtml($block->getCardMessage()) ?>
@@ -70,7 +70,7 @@ $formKey    = $block->getFormKeyValue();
                 <div class="mm-eu-w-deadline-cta">
                     <a class="action primary mm-eu-w-start"
                        href="<?= $escaper->escapeUrl($block->getStartUrl()) ?>">
-                        <?= $escaper->escapeHtml(__('Start withdrawal')) ?>
+                        <?= $escaper->escapeHtml(__('Start Withdrawal')) ?>
                     </a>
                 </div>
             <?php endif; ?>
@@ -80,7 +80,7 @@ $formKey    = $block->getFormKeyValue();
     <?php if ($requests !== []): ?>
         <div class="mm-eu-w-history">
             <header class="mm-eu-w-history-header">
-                <span class="title"><?= $escaper->escapeHtml(__('Your withdrawal requests')) ?></span>
+                <span class="title"><?= $escaper->escapeHtml(__('Your Withdrawal Requests')) ?></span>
                 <span class="count">(<?= (int) count($requests) ?>)</span>
             </header>
             <ul class="mm-eu-w-history-list">
@@ -111,7 +111,7 @@ $formKey    = $block->getFormKeyValue();
                                             class="action secondary mm-eu-w-cancel"
                                             data-request-id="<?= (int) $request->requestId ?>"
                                             data-confirm="<?= $escaper->escapeHtmlAttr($block->getCancelConfirmMessage($request)) ?>">
-                                        <?= $escaper->escapeHtml(__('Cancel withdrawal')) ?>
+                                        <?= $escaper->escapeHtml(__('Cancel Withdrawal')) ?>
                                     </button>
                                 <?php endif; ?>
                             </span>

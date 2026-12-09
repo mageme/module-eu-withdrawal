@@ -10,12 +10,11 @@ namespace MageMe\EUWithdrawal\Model\Mail;
 use MageMe\EUWithdrawal\Api\Data\RequestInterface;
 use MageMe\EUWithdrawal\Block\Email\LayoutFactory;
 use Magento\Framework\App\Area;
-use Magento\Framework\Locale\ResolverInterface as LocaleResolver;
 use Magento\Framework\Mail\Template\TransportBuilder;
-use Magento\Framework\TranslateInterface;
+use Magento\Framework\Mail\TransportInterface;
+use Magento\Framework\UrlInterface;
 use Magento\Sales\Api\CreditmemoRepositoryInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
-use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -44,12 +43,10 @@ class RefundInitiatedSender
      * @param OrderRepositoryInterface $orderRepository
      * @param CreditmemoRepositoryInterface $creditmemoRepository
      * @param StoreManagerInterface $storeManager
-     * @param Emulation $emulation
+     * @param MailScope $mailScope
      * @param EmailDataResolver $emailData
      * @param EmailConfig $emailConfig
      * @param CustomerViewUrlResolver $customerViewUrl
-     * @param LocaleResolver $localeResolver
-     * @param TranslateInterface $translate
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -58,12 +55,10 @@ class RefundInitiatedSender
         private readonly OrderRepositoryInterface $orderRepository,
         private readonly CreditmemoRepositoryInterface $creditmemoRepository,
         private readonly StoreManagerInterface $storeManager,
-        private readonly Emulation $emulation,
+        private readonly MailScope $mailScope,
         private readonly EmailDataResolver $emailData,
         private readonly EmailConfig $emailConfig,
         private readonly CustomerViewUrlResolver $customerViewUrl,
-        private readonly LocaleResolver $localeResolver,
-        private readonly TranslateInterface $translate,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -92,41 +87,64 @@ class RefundInitiatedSender
             return;
         }
 
-        $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
-        $customerLocale = (string) $request->getLocale();
-        if ($customerLocale !== '') {
-            $this->localeResolver->setLocale($customerLocale);
-            $this->translate->setLocale($customerLocale);
-            $this->translate->loadData(Area::AREA_FRONTEND, true);
-        }
-
         try {
-            $vars = $this->buildVars($request, $creditmemoId, $online, $storeId);
-            $identity = $this->emailConfig->getIdentity(EmailConfig::TYPE_AUTO_REFUND_INITIATED, $storeId);
-
-            $this->transportBuilder
-                ->setTemplateIdentifier($template)
-                ->setTemplateOptions([
-                    'area'  => Area::AREA_FRONTEND,
-                    'store' => $storeId,
-                ])
-                ->setTemplateVars($vars)
-                ->setFromByScope($identity, $storeId)
-                ->addTo($toEmail);
-
-            foreach ($this->emailConfig->getBccList(EmailConfig::TYPE_AUTO_REFUND_INITIATED, $storeId) as $bcc) {
-                $this->transportBuilder->addBcc($bcc);
-            }
-
-            $this->transportBuilder->getTransport()->sendMessage();
+            $this->mailScope->send(
+                $storeId,
+                (string) $request->getLocale(),
+                fn (): TransportInterface => $this->buildTransport(
+                    $request,
+                    $creditmemoId,
+                    $online,
+                    $storeId,
+                    $template,
+                    $toEmail,
+                ),
+            );
         } catch (\Throwable $e) {
             $this->logger->warning(
                 'EUWithdrawal auto-refund notification failed: ' . $e->getMessage(),
                 ['request_id' => $request->getRequestId(), 'creditmemo_id' => $creditmemoId],
             );
-        } finally {
-            $this->emulation->stopEnvironmentEmulation();
         }
+    }
+
+    /**
+     * Build the email in the request's store scope.
+     *
+     * @param RequestInterface $request
+     * @param int $creditmemoId
+     * @param bool $online
+     * @param int $storeId
+     * @param string $template
+     * @param string $toEmail
+     * @return TransportInterface
+     */
+    private function buildTransport(
+        RequestInterface $request,
+        int $creditmemoId,
+        bool $online,
+        int $storeId,
+        string $template,
+        string $toEmail,
+    ): TransportInterface {
+        $vars = $this->buildVars($request, $creditmemoId, $online, $storeId);
+        $identity = $this->emailConfig->getIdentity(EmailConfig::TYPE_AUTO_REFUND_INITIATED, $storeId);
+
+        $this->transportBuilder
+            ->setTemplateIdentifier($template)
+            ->setTemplateOptions([
+                'area'  => Area::AREA_FRONTEND,
+                'store' => $storeId,
+            ])
+            ->setTemplateVars($vars)
+            ->setFromByScope($identity, $storeId)
+            ->addTo($toEmail);
+
+        foreach ($this->emailConfig->getBccList(EmailConfig::TYPE_AUTO_REFUND_INITIATED, $storeId) as $bcc) {
+            $this->transportBuilder->addBcc($bcc);
+        }
+
+        return $this->transportBuilder->getTransport();
     }
 
     /**
@@ -142,7 +160,7 @@ class RefundInitiatedSender
         );
 
         $store = $this->storeManager->getStore($storeId);
-        $baseUrl = $store->getBaseUrl();
+        $baseUrl = $store->getBaseUrl(UrlInterface::URL_TYPE_LINK, $store->isFrontUrlSecure() ?: null);
 
         $orderId = (int) $request->getOrderId();
         $orderIncrementId = '';
@@ -159,7 +177,7 @@ class RefundInitiatedSender
         $memoIncrementId = (string) $memo->getIncrementId();
         $refundAmount = (string) ($memo->getGrandTotal() ?? '0.00');
 
-        $viewUrl = $this->customerViewUrl->resolveForCustomer(
+        $viewLink = $this->customerViewUrl->resolveLinkForCustomer(
             $orderId,
             $request->getCustomerId(),
             $storeId,
@@ -173,11 +191,8 @@ class RefundInitiatedSender
             'order_increment_id'       => $orderIncrementId,
             'refund_amount_formatted'  => $this->emailData->formatPrice($refundAmount, $storeId, $orderCurrency),
             'refund_online'            => $online,
-            'view_url'                 => $viewUrl,
-            'view_is_personal'         => $this->customerViewUrl->isPersonalView(
-                $viewUrl,
-                $request->getCustomerId(),
-            ),
+            'view_url'                 => $viewLink->url,
+            'view_is_personal'         => $viewLink->personal,
             'support_email'            => $layout->getSupportEmail(),
             'contact_page_url'         => $layout->getContactUrl(),
             'store_name'               => $layout->getStoreName(),

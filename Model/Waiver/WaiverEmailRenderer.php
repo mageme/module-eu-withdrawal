@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Model\Waiver;
 
 use MageMe\EUWithdrawal\Block\Email\LayoutFactory;
+use MageMe\EUWithdrawal\Model\Frontend\HeadlessUrlBuilder;
 use MageMe\EUWithdrawal\Model\Mail\EmailConfig;
 use MageMe\EUWithdrawal\Model\Mail\EmailDataResolver;
 use Magento\Framework\App\Area;
@@ -37,6 +38,7 @@ class WaiverEmailRenderer
      * @param EmailDataResolver $emailData
      * @param StoreManagerInterface $storeManager
      * @param UrlInterface $urlBuilder
+     * @param HeadlessUrlBuilder $headlessUrl
      */
     public function __construct(
         private readonly TransportBuilder $transportBuilder,
@@ -45,6 +47,7 @@ class WaiverEmailRenderer
         private readonly EmailDataResolver $emailData,
         private readonly StoreManagerInterface $storeManager,
         private readonly UrlInterface $urlBuilder,
+        private readonly HeadlessUrlBuilder $headlessUrl,
     ) {
     }
 
@@ -62,26 +65,25 @@ class WaiverEmailRenderer
             $template = 'mageme_eu_withdrawal_digital_waiver_email_template';
         }
         $vars = $this->buildVars($dto, $storeId);
-        $bccList = $this->emailConfig->getBccList(EmailConfig::TYPE_WAIVER_CONFIRMATION, $storeId);
-        return $this->build($template, $storeId, $dto->customerEmail, $vars, $bccList);
+        return $this->build($template, $storeId, $dto->customerEmail, $vars);
     }
 
     /**
-     * Render merchant bcc.
+     * Render the merchant copy, addressed to every address in BCC Merchant.
      *
      * @param WaiverConfirmationDto $dto
      * @param int $storeId
-     * @param string $to
      * @return TransportInterface
      */
-    public function renderMerchantBcc(WaiverConfirmationDto $dto, int $storeId, string $to): TransportInterface
+    public function renderMerchantBcc(WaiverConfirmationDto $dto, int $storeId): TransportInterface
     {
         $vars = $this->buildVars($dto, $storeId);
         // The merchant copy is an audit record — its timestamps keep the seconds
         // the customer-facing format drops.
         $vars['waiver']['consent_at_formatted'] = $this->formatUtcExact($dto->consentAt);
         $vars['waiver']['ack_at_formatted'] = $this->formatUtcExact($dto->ackAt);
-        return $this->build(self::TPL_MERCHANT, $storeId, $to, $vars, []);
+        $recipients = $this->emailConfig->getBccList(EmailConfig::TYPE_WAIVER_CONFIRMATION, $storeId);
+        return $this->build(self::TPL_MERCHANT, $storeId, $recipients, $vars);
     }
 
     /**
@@ -116,7 +118,9 @@ class WaiverEmailRenderer
         );
 
         $store = $this->storeManager->getStore($storeId);
-        $orderUrl = rtrim($store->getBaseUrl(), '/') . '/sales/order/view/order_id/' . $dto->orderId . '/';
+        $orderUrl = $this->headlessUrl->orderView($storeId, $dto->orderId, $dto->orderIncrementId)
+            ?? rtrim($store->getBaseUrl(UrlInterface::URL_TYPE_LINK, $store->isFrontUrlSecure() ?: null), '/')
+                . '/sales/order/view/order_id/' . $dto->orderId . '/';
 
         $waiver = $dto->toArray();
         $waiver['items_html'] = $this->buildItemsHtml($dto, $storeId);
@@ -193,10 +197,10 @@ class WaiverEmailRenderer
     }
 
     /**
+     * @param string|string[] $to
      * @param array<string, mixed> $vars
-     * @param string[] $bccList
      */
-    private function build(string $template, int $storeId, string $to, array $vars, array $bccList): TransportInterface
+    private function build(string $template, int $storeId, string|array $to, array $vars): TransportInterface
     {
         try {
             $this->transportBuilder
@@ -205,9 +209,6 @@ class WaiverEmailRenderer
                 ->setTemplateVars($vars)
                 ->setFromByScope($this->emailConfig->getIdentity(EmailConfig::TYPE_WAIVER_CONFIRMATION, $storeId), $storeId)
                 ->addTo($to);
-            foreach ($bccList as $bcc) {
-                $this->transportBuilder->addBcc($bcc);
-            }
             return $this->transportBuilder->getTransport();
         } catch (\Throwable $t) {
             throw new LocalizedException(__('Waiver email render failed: %1', $t->getMessage()), $t);

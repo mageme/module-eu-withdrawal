@@ -12,6 +12,7 @@ use MageMe\EUWithdrawal\Model\EligibilitySnapshot;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Sales\Api\Data\OrderItemInterface;
+use Psr\Log\LoggerInterface;
 
 class SaveEligibilitySnapshot implements ObserverInterface
 {
@@ -19,14 +20,17 @@ class SaveEligibilitySnapshot implements ObserverInterface
      * Constructor.
      *
      * @param EligibilitySnapshot $snapshot
+     * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly EligibilitySnapshot $snapshot,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
     /**
-     * Execute.
+     * Store the eligibility snapshot of a filed request. The request is already committed, so a failure here is
+     * logged with the request ID and leaves the other observers of the event to run.
      *
      * @param Observer $observer
      * @return void
@@ -53,6 +57,13 @@ class SaveEligibilitySnapshot implements ObserverInterface
             $submittedAt = new \DateTimeImmutable();
         }
 
-        $this->snapshot->persist($requestId, $orderId, $result, $orderItems, $submittedAt);
+        try {
+            $this->snapshot->persist($requestId, $orderId, $result, $orderItems, $submittedAt);
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                sprintf('EUWithdrawal: the eligibility snapshot of request %d could not be saved: %s', $requestId, $e->getMessage()),
+                ['exception' => $e],
+            );
+        }
     }
 }

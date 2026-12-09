@@ -12,8 +12,14 @@ use MageMe\EUWithdrawal\Model\Rule\Preset\SealedAVPreset;
 use MageMe\EUWithdrawal\Model\Rule\Preset\SealedHygienePreset;
 use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Api\ProductRepositoryInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Store\Model\ScopeInterface;
 
+/**
+ * A product counts as sealed only when its seal flag is set and the matching
+ * Art. 16(e) / 16(i) preset is enabled for the order's store view.
+ */
 class SealKindResolver implements SealKindResolverInterface
 {
     /** @var array<string, SealKind> */
@@ -21,6 +27,7 @@ class SealKindResolver implements SealKindResolverInterface
 
     public function __construct(
         private readonly ProductRepositoryInterface $productRepository,
+        private readonly ScopeConfigInterface $scopeConfig,
     ) {
     }
 
@@ -35,18 +42,25 @@ class SealKindResolver implements SealKindResolverInterface
         } catch (NoSuchEntityException) {
             return $this->cache[$key] = SealKind::NONE;
         }
-        return $this->cache[$key] = $this->fromProduct($product);
+        return $this->cache[$key] = $this->fromProduct($product, $storeId);
     }
 
-    private function fromProduct(ProductInterface $product): SealKind
+    private function fromProduct(ProductInterface $product, int $storeId): SealKind
     {
-        if ($this->flag($product, SealedHygienePreset::ATTRIBUTE)) {
+        if ($this->flag($product, SealedHygienePreset::ATTRIBUTE)
+            && $this->presetOn(SealedHygienePreset::CONFIG_PATH, $storeId)) {
             return SealKind::HYGIENE;
         }
-        if ($this->flag($product, SealedAVPreset::ATTRIBUTE)) {
+        if ($this->flag($product, SealedAVPreset::ATTRIBUTE)
+            && $this->presetOn(SealedAVPreset::CONFIG_PATH, $storeId)) {
             return SealKind::AV;
         }
         return SealKind::NONE;
+    }
+
+    private function presetOn(string $path, int $storeId): bool
+    {
+        return $this->scopeConfig->isSetFlag($path, ScopeInterface::SCOPE_STORE, $storeId);
     }
 
     private function flag(ProductInterface $product, string $code): bool

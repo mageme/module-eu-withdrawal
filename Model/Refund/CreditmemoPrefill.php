@@ -19,9 +19,10 @@ class CreditmemoPrefill
     public function __construct(
         public readonly ?int $invoiceId,
         public readonly array $items, // array<int,float> oid=>qty
-        public readonly ?float $shippingAmount, // null=omit, 0.0=suppress
+        public readonly ?float $shippingAmount, // base currency; null=leave to core, 0.0=suppress
         public readonly float $expectedTotal,
         public readonly bool $coverageClean,
+        public readonly bool $deliveryOnAnotherInvoice = false, // owed, but this invoice never carried shipping
     ) {
     }
 }

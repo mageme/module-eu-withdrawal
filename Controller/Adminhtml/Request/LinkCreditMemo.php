@@ -116,7 +116,7 @@ class LinkCreditMemo extends Action implements HttpPostActionInterface
         );
 
         $this->messageManager->addSuccessMessage(
-            (string) __('Credit memo #%1 is linked to request #%2.', $creditmemo->getIncrementId(), $id),
+            (string) __('Credit memo #%1 is linked to request #%2.', $creditmemo->getIncrementId(), ($request->getIncrementId() ?: (string) $id)),
         );
         return $redirect;
     }

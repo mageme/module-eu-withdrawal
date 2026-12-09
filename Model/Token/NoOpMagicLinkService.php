@@ -36,6 +36,17 @@ class NoOpMagicLinkService implements MagicLinkServiceInterface
     }
 
     /**
+     * Peek order.
+     *
+     * @param string $plainToken
+     * @return int|null Always null — The base module has no token table.
+     */
+    public function peekOrder(string $plainToken): ?int
+    {
+        return null;
+    }
+
+    /**
      * Issue or reuse for order.
      *
      * @param int $orderEntityId

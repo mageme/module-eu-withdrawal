@@ -14,6 +14,7 @@ use Magento\Framework\Api\Search\ReportingInterface;
 use Magento\Framework\Api\Search\SearchCriteriaBuilder;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\View\Element\UiComponent\DataProvider\DataProvider;
+use Magento\Store\Model\StoreManagerInterface;
 
 class ListingProvider extends DataProvider
 {
@@ -33,6 +34,7 @@ class ListingProvider extends DataProvider
      * @param RequestInterface $request
      * @param FilterBuilder $filterBuilder
      * @param CollectionFactory $collectionFactory
+     * @param StoreManagerInterface $storeManager
      * @param array $meta
      * @param array $data
      */
@@ -45,6 +47,7 @@ class ListingProvider extends DataProvider
         RequestInterface $request,
         FilterBuilder $filterBuilder,
         private readonly CollectionFactory $collectionFactory,
+        private readonly StoreManagerInterface $storeManager,
         array $meta = [],
         array $data = [],
     ) {
@@ -92,11 +95,29 @@ class ListingProvider extends DataProvider
                 $decoded = ((is_string((string) $data['ip']) && in_array(strlen((string) $data['ip']), [4, 16], true)) ? inet_ntop((string) $data['ip']) : false);
                 $data['ip'] = $decoded !== false ? $decoded : '';
             }
+            if (empty($data['order_currency_code'])) {
+                $data['order_currency_code'] = $this->fallbackCurrency((int) ($data['store_id'] ?? 0));
+            }
             $items[] = $data;
         }
         return [
             'totalRecords' => $collection->getTotalCount(),
             'items'        => $items,
         ];
+    }
+
+    /**
+     * Currency of a row whose order no longer exists: the base currency of the request's store view.
+     *
+     * @param int $storeId
+     * @return string
+     */
+    private function fallbackCurrency(int $storeId): string
+    {
+        try {
+            return (string) $this->storeManager->getStore($storeId)->getBaseCurrencyCode();
+        } catch (\Magento\Framework\Exception\NoSuchEntityException) {
+            return (string) $this->storeManager->getDefaultStoreView()?->getBaseCurrencyCode();
+        }
     }
 }

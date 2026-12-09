@@ -9,14 +9,14 @@ $t = $block->getInitialTotals();
 ?>
 <aside class="mm-eu-w-sidebar" data-currency="<?= $escaper->escapeHtmlAttr($block->getCurrencyCode()) ?>">
     <div class="mm-eu-w-card">
-        <h3 class="mm-eu-w-sidebar-title"><?= $escaper->escapeHtml(__('Return summary')) ?></h3>
+        <h3 class="mm-eu-w-sidebar-title"><?= $escaper->escapeHtml(__('Withdrawal Summary')) ?></h3>
 
         <!-- Selection-dependent block: hidden until at least 1 item has qty > 0.
              JS toggles the `hidden` attribute from withdrawal-summary.js. -->
         <div data-role="selection-summary" hidden>
             <details class="mm-eu-w-items-to-return" open>
                 <summary>
-                    <span><?= $escaper->escapeHtml(__('Items to return')) ?></span>
+                    <span><?= $escaper->escapeHtml(__('Items for Withdrawal')) ?></span>
                     <?php // Bare count: the heading beside it already names what is
                           // being counted, and a number carries no grammatical
                           // number of its own to get wrong in 22 languages. ?>
@@ -34,7 +34,7 @@ $t = $block->getInitialTotals();
                 <span hidden data-role="i18n-qty"><?= $escaper->escapeHtml(__('Qty %1', '%1')) ?></span>
                 <span hidden data-role="i18n-nothing-to-send-back"><?= $escaper->escapeHtml(__('Nothing to send back')) ?></span>
             </details>
-            <h4 class="mm-eu-w-sidebar-subtitle"><?= $escaper->escapeHtml(__('Refund summary')) ?></h4>
+            <h4 class="mm-eu-w-sidebar-subtitle"><?= $escaper->escapeHtml(__('Refund Summary')) ?></h4>
             <dl class="mm-eu-w-totals">
                 <dt><?= $escaper->escapeHtml(__('Subtotal')) ?></dt>
                 <dd data-role="items-total"><?= $escaper->escapeHtml($block->formatPrice($t['items_total'])) ?></dd>
@@ -49,7 +49,7 @@ $t = $block->getInitialTotals();
                 <?php endif; ?>
                 <dt data-role="adjustment-row" hidden><?= $escaper->escapeHtml(__('Order Adjustment')) ?></dt>
                 <dd data-role="adjustment" hidden><?= $escaper->escapeHtml($block->formatPrice(0.0)) ?></dd>
-                <dt class="mm-eu-w-total-row"><?= $escaper->escapeHtml(__('Total refund')) ?></dt>
+                <dt class="mm-eu-w-total-row"><?= $escaper->escapeHtml(__('Total Refund')) ?></dt>
                 <dd class="mm-eu-w-total-row" data-role="total-refund">
                     <?= $escaper->escapeHtml($block->formatPrice($t['total_refund'])) ?>
                 </dd>
@@ -71,10 +71,10 @@ $t = $block->getInitialTotals();
             </div>
         <?php else: ?>
             <p class="mm-eu-w-empty-hint" data-role="items-empty">
-                <?= $escaper->escapeHtml(__('No items selected yet. Use the + button next to an item to add it to your return.')) ?>
+                <?= $escaper->escapeHtml(__('No items selected yet. Use the + button next to an item to add it to your withdrawal.')) ?>
             </p>
             <p class="mm-eu-w-empty-hint" data-role="items-empty-seal" hidden>
-                <?= $escaper->escapeHtml(__('A seal was opened, so there is nothing to return and no refund is due.')) ?>
+                <?= $escaper->escapeHtml(__('A seal was opened, so there is nothing to send back and no refund is due.')) ?>
             </p>
         <?php endif; ?>
     </div>

@@ -52,6 +52,50 @@ class MultiplePartialGuard
      */
     public function assertCapacity(OrderInterface $order, array $items, ?int $excludeRequestId): void
     {
+        $purchasedQty = $this->purchasedQty($order, $items);
+
+        $connection = $this->resource->getConnection();
+        $orderId = (int) $order->getEntityId();
+
+        // 1) Lock the sales_order row to serialize concurrent partial submits.
+        $lockSelect = $connection->select()
+            ->from($this->resource->getTableName('sales_order'), ['entity_id'])
+            ->where('entity_id = ?', $orderId)
+            ->forUpdate(true);
+        $connection->fetchOne($lockSelect);
+
+        // 2) Compute blocked qty per oid across active (pending/approved) requests.
+        $blockedByOid = $this->getActiveHolds($order, $excludeRequestId);
+
+        // 3) Check capacity per requested oid.
+        $this->assertRemaining($items, $purchasedQty, $blockedByOid);
+    }
+
+    /**
+     * The capacity check of assertCapacity() against holds the caller already read, without locking the
+     * order: for a preview that must refuse what submission would refuse, not for a write.
+     *
+     * @param OrderInterface $order
+     * @param array<int, int> $items order_item_id => qty
+     * @param array<int, int> $heldByOid order_item_id => qty held by other active requests
+     * @throws \InvalidArgumentException for unknown oids, zero/negative qty
+     * @throws ItemCapacityExceededException if requested qty exceeds remaining
+     */
+    public function assertCapacityWithoutLock(OrderInterface $order, array $items, array $heldByOid): void
+    {
+        $this->assertRemaining($items, $this->purchasedQty($order, $items), $heldByOid);
+    }
+
+    /**
+     * Still-returnable qty per order item, after validating the requested items against the order.
+     *
+     * @param OrderInterface $order
+     * @param array<int, int> $items order_item_id => qty
+     * @return array<int, int>
+     * @throws \InvalidArgumentException for unknown oids, zero/negative qty
+     */
+    private function purchasedQty(OrderInterface $order, array $items): array
+    {
         $purchasedQty = [];
         foreach (($order->getItems() ?? []) as $oi) {
             // Capacity is the still-returnable quantity: ordered minus units
@@ -75,20 +119,17 @@ class MultiplePartialGuard
             }
         }
 
-        $connection = $this->resource->getConnection();
-        $orderId = (int) $order->getEntityId();
+        return $purchasedQty;
+    }
 
-        // 1) Lock the sales_order row to serialize concurrent partial submits.
-        $lockSelect = $connection->select()
-            ->from($this->resource->getTableName('sales_order'), ['entity_id'])
-            ->where('entity_id = ?', $orderId)
-            ->forUpdate(true);
-        $connection->fetchOne($lockSelect);
-
-        // 2) Compute blocked qty per oid across active (pending/approved) requests.
-        $blockedByOid = $this->getActiveHolds($order, $excludeRequestId);
-
-        // 3) Check capacity per requested oid.
+    /**
+     * @param array<int, int> $items
+     * @param array<int, int> $purchasedQty
+     * @param array<int, int> $blockedByOid
+     * @throws ItemCapacityExceededException
+     */
+    private function assertRemaining(array $items, array $purchasedQty, array $blockedByOid): void
+    {
         foreach ($items as $oid => $qty) {
             $blocked = (int) ($blockedByOid[$oid] ?? 0);
             $remaining = $purchasedQty[$oid] - $blocked;

@@ -29,6 +29,13 @@ class CreateRequestInput
         public readonly ?string $referrerHost = null,
         /** @var array<int, bool> $sealAnswers subject order_item_id => opened? */
         public readonly array $sealAnswers = [],
+        /** @var array<string, mixed> $extensionData add-on data handed to `request_create_after` as `extension_data` */
+        public readonly array $extensionData = [],
+        /**
+         * The entity ID of the order a guest is bound to (access token, verified lookup), or of the order a customer's
+         * caller resolved; resolves a number used twice.
+         */
+        public readonly ?int $orderEntityId = null,
     ) {
     }
 }

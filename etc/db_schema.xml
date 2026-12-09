@@ -28,11 +28,13 @@
         <column xsi:type="decimal" name="tax_refund" scale="4" precision="12" nullable="true" comment="Combined VAT refund (items VAT + shipping VAT), frozen at consent time. Null on legacy rows until backfilled."/>
         <column xsi:type="decimal" name="total_refund" scale="4" precision="12" nullable="true" comment="Frozen canonical refund total computed by RefundCalculator at consent time: net items + all refunded VAT + delivery cost + order-level adjustments. Read by the admin grid, edit screen, order comment and receipt; not a plain sum of the split columns, since shipping VAT is counted in both tax_refund and shipping_refund. Null on legacy rows until backfilled."/>
         <column xsi:type="timestamp" name="submitted_at" nullable="false" default="CURRENT_TIMESTAMP" comment="Art. 11a(4) timestamp (UTC)"/>
+        <column xsi:type="timestamp" name="link_requested_at" nullable="true" comment="When the guest lookup link behind this request was requested (UTC)"/>
         <column xsi:type="timestamp" name="acknowledged_at" nullable="true" comment="Durable medium sent"/>
         <column xsi:type="varchar" name="receipt_status" length="32" nullable="false" default="pending" comment="pending|sending|sent|failed_retry|failed_permanent"/>
         <column xsi:type="smallint" name="receipt_send_attempts" unsigned="true" nullable="false" default="0" comment="Number of delivery attempts (incl. failures)"/>
         <column xsi:type="timestamp" name="receipt_next_send_at" nullable="true" comment="When RetryRunner should re-publish (UTC)"/>
         <column xsi:type="varchar" name="receipt_last_error" length="500" nullable="true" comment="First 500 chars of last exception message"/>
+        <column xsi:type="boolean" name="receipt_resend_requested" nullable="false" default="false" comment="Staff asked for this send (Resend Receipt); the 14-day automatic window does not apply to it or to its retries; cleared when the receipt is sent or fails permanently"/>
         <column xsi:type="timestamp" name="period_end_at" nullable="true" comment="Anchor + 14 days (NULL until PeriodRule computes; never rely on default)"/>
         <column xsi:type="timestamp" name="anonymised_at" nullable="true" comment="GDPR retention cron (gap #12)"/>
         <column xsi:type="int" name="refund_creditmemo_id" unsigned="true" nullable="true" comment="FK to sales_creditmemo.entity_id once admin issues the refund through the StartCreditMemo flow"/>
@@ -144,7 +146,7 @@
         <column xsi:type="varchar" name="locale" length="16" nullable="true" comment="BCP-47 locale at event time"/>
         <column xsi:type="char" name="jurisdiction" length="2" nullable="true" comment="ISO-3166 alpha-2 at event time (DE/FI/NL/FR/EU)"/>
         <column xsi:type="varchar" name="waiver_text_hash" length="64" nullable="true" comment="SHA-256 hex of composed waiver attributes (consent||ack||locale||jurisdiction); NOT a hash of waiver_text_snapshot"/>
-        <column xsi:type="varchar" name="performance_trigger" length="32" nullable="true" comment="downloadable_link_purchased|virtual_timer_0min|bundle_digital_child"/>
+        <column xsi:type="varchar" name="performance_trigger" length="32" nullable="true" comment="downloadable_link_purchased|integration_reported|bundle_digital_child (virtual_timer_0min: legacy, not counted)"/>
         <column xsi:type="varchar" name="customer_email" length="255" nullable="true" comment="Customer email at event time (guest checkout)"/>
         <constraint xsi:type="primary" referenceId="PRIMARY">
             <column name="event_id"/>

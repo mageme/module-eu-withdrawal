@@ -9,7 +9,6 @@ namespace MageMe\EUWithdrawal\Model\Security;
 
 use MageMe\EUWithdrawal\Model\Config;
 use Magento\Framework\Event\ManagerInterface as EventManager;
-use Magento\Framework\HTTP\PhpEnvironment\RemoteAddress;
 
 /**
  * Per-IP rate limit for the guest order-lookup endpoint. Caps brute-force
@@ -24,13 +23,13 @@ class LookupRateLimitGuard
      * Constructor.
      *
      * @param RateLimiter $rateLimiter
-     * @param RemoteAddress $remoteAddress
+     * @param ClientIp $clientIp
      * @param Config $config
      * @param EventManager $eventManager
      */
     public function __construct(
         private readonly RateLimiter $rateLimiter,
-        private readonly RemoteAddress $remoteAddress,
+        private readonly ClientIp $clientIp,
         private readonly Config $config,
         private readonly EventManager $eventManager,
     ) {
@@ -43,8 +42,8 @@ class LookupRateLimitGuard
      */
     public function allow(): bool
     {
-        $ip = (string) $this->remoteAddress->getRemoteAddress();
-        $ipHash = hash('sha256', $ip . '|lookup|' . $this->config->getIpHashSalt());
+        $ip = $this->clientIp->get();
+        $ipHash = hash('sha256', $this->bucketOf($ip) . '|lookup|' . $this->config->getIpHashSalt());
 
         if ($this->rateLimiter->allow($ipHash)) {
             return true;
@@ -60,5 +59,28 @@ class LookupRateLimitGuard
             ],
         );
         return false;
+    }
+
+    /**
+     * Counting key of an address. One IPv6 subscriber usually holds a whole /64,
+     * so an IPv6 address counts as its /64; an IPv4-mapped IPv6 address counts as
+     * the IPv4 address it carries. IPv4 and anything that is not IPv6 count as given.
+     *
+     * @param string $ip
+     * @return string
+     */
+    private function bucketOf(string $ip): string
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+            return $ip;
+        }
+        $packed = inet_pton($ip);
+        if ($packed === false) {
+            return $ip;
+        }
+        if (substr($packed, 0, 12) === str_repeat("\0", 10) . "\xff\xff") {
+            return (string) inet_ntop(substr($packed, 12));
+        }
+        return inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
     }
 }

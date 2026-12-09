@@ -56,6 +56,13 @@ $statusBadgeLabel = \MageMe\EUWithdrawal\Model\Request\Source\Status::labelFor($
                         <th><?= $escaper->escapeHtml(__('Submitted At')) ?></th>
                         <td><?= $escaper->escapeHtml($block->formatIsoDate((string) $request->getCreatedAt())) ?></td>
                     </tr>
+                    <?php $linkRequestedAt = $request->getLinkRequestedAt(); ?>
+                    <?php if ($linkRequestedAt !== null): ?>
+                        <tr>
+                            <th><?= $escaper->escapeHtml(__('Link Requested At')) ?></th>
+                            <td><?= $escaper->escapeHtml($block->formatIsoDate($linkRequestedAt)) ?></td>
+                        </tr>
+                    <?php endif; ?>
                     <?php $dueState = $block->getReimbursementDueState(); ?>
                     <?php $interrupted = $block->getInterruptedAutoMemo(); ?>
                     <?php $autoInProgress = $block->isAutomaticRefundInProgress(); ?>
@@ -70,12 +77,15 @@ $statusBadgeLabel = \MageMe\EUWithdrawal\Model\Request\Source\Status::labelFor($
                         // This tab is rendered INSIDE the admin edit_form; a nested <form> is dropped
                         // by the browser, so its submit button never fires. Build the POST in <body>
                         // instead, exactly like the request's top-bar action buttons do.
-                        $markPaidJs = "if(confirm('" . addslashes((string) $paidConfirm) . "'))"
+                        $markPaidJs = $escaper->escapeHtmlAttr(
+                            "if(confirm('" . $escaper->escapeJs((string) $paidConfirm) . "'))"
                             . "{var f=document.createElement('form');f.method='POST';f.action='"
-                            . addslashes((string) $paidAction['url'])
+                            . $escaper->escapeJs((string) $paidAction['url'])
                             . "';var k=document.createElement('input');k.type='hidden';k.name='form_key';k.value='"
-                            . addslashes((string) $paidAction['form_key'])
-                            . "';f.appendChild(k);document.body.appendChild(f);f.submit();}return false;";
+                            . $escaper->escapeJs((string) $paidAction['form_key'])
+                            . "';f.appendChild(k);document.body.appendChild(f);f.submit();}return false;",
+                            false,
+                        );
                     }
                     ?>
                     <?php if ($dueState !== null): ?>
@@ -94,6 +104,17 @@ $statusBadgeLabel = \MageMe\EUWithdrawal\Model\Request\Source\Status::labelFor($
                                            onclick="<?= /* @noEscape */ $markPaidJs ?>"><?= $escaper->escapeHtml($paidLabel) ?></a>
                                     </div>
                                 <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endif; ?>
+                    <?php $awaitingPerformance = $block->getItemsAwaitingPerformanceReport(); ?>
+                    <?php if ($awaitingPerformance !== []): ?>
+                        <tr>
+                            <th><?= $escaper->escapeHtml(__('Digital Content')) ?></th>
+                            <td>
+                                <div class="message message-warning">
+                                    <div><?= $escaper->escapeHtml(__('Your integration has not reported a start of performance for %1, so the digital content waiver does not exclude it.', implode(', ', $awaitingPerformance))) ?></div>
+                                </div>
                             </td>
                         </tr>
                     <?php endif; ?>
@@ -185,12 +206,15 @@ $statusBadgeLabel = \MageMe\EUWithdrawal\Model\Request\Source\Status::labelFor($
                                     <?php if ($interrupted['creditmemo'] !== null && $interrupted['link'] !== null): ?>
                                         <?php
                                         $linkConfirm = __('Link credit memo #%1 to this withdrawal request? The request is then recorded as refunded by this credit memo. No money is sent and no new credit memo is created.', $interrupted['creditmemo']['increment_id']);
-                                        $linkJs = "if(confirm('" . addslashes((string) $linkConfirm) . "'))"
+                                        $linkJs = $escaper->escapeHtmlAttr(
+                                            "if(confirm('" . $escaper->escapeJs((string) $linkConfirm) . "'))"
                                             . "{const f=document.createElement('form');f.method='POST';f.action='"
-                                            . addslashes((string) $interrupted['link']['url'])
+                                            . $escaper->escapeJs((string) $interrupted['link']['url'])
                                             . "';const k=document.createElement('input');k.type='hidden';k.name='form_key';k.value='"
-                                            . addslashes((string) $interrupted['link']['form_key'])
-                                            . "';f.appendChild(k);document.body.appendChild(f);f.submit();}return false;";
+                                            . $escaper->escapeJs((string) $interrupted['link']['form_key'])
+                                            . "';f.appendChild(k);document.body.appendChild(f);f.submit();}return false;",
+                                            false,
+                                        );
                                         ?>
                                         <button type="button" class="action-secondary mm-eu-w-link-creditmemo"
                                                 onclick="<?= /* @noEscape */ $linkJs ?>"><?= $escaper->escapeHtml(__('Link Credit Memo #%1', $interrupted['creditmemo']['increment_id'])) ?></button>
@@ -242,12 +266,22 @@ $statusBadgeLabel = \MageMe\EUWithdrawal\Model\Request\Source\Status::labelFor($
                     <tr>
                         <th><?= $escaper->escapeHtml(__('Receipt Status')) ?></th>
                         <td>
-                            <?= $escaper->escapeHtml(__(ucwords(str_replace('_', ' ', (string) $request->getReceiptStatus())))) ?>
+                            <?php $leftUnsent = $block->isReceiptLeftUnsent(); ?>
+                            <?php if ($leftUnsent): ?>
+                                <?= $escaper->escapeHtml(__('Not Sent')) ?>
+                            <?php else: ?>
+                                <?= $escaper->escapeHtml(\MageMe\EUWithdrawal\Model\Receipt\ReceiptStatusLabel::labelFor((string) $request->getReceiptStatus())) ?>
+                            <?php endif; ?>
                             <?php $attempts = (int) $request->getReceiptSendAttempts(); ?>
                             <?php if ($attempts > 0): ?>
                                 <span class="mm-eu-w-receipt-attempts">
                                     (<?= $escaper->escapeHtml($attempts === 1 ? __('%1 attempt', $attempts) : __('%1 attempts', $attempts)) ?>)
                                 </span>
+                            <?php endif; ?>
+                            <?php if ($leftUnsent): ?>
+                                <div class="admin__field-note">
+                                    <?= $escaper->escapeHtml(__('The receipt is no longer sent automatically. Use Resend Receipt to send it.')) ?>
+                                </div>
                             <?php endif; ?>
                         </td>
                     </tr>

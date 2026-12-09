@@ -60,7 +60,7 @@ class Deny extends Action implements HttpPostActionInterface
                     'user_agent'     => (string) $this->getRequest()->getHeader('User-Agent'),
                 ],
             );
-            $this->messageManager->addSuccessMessage((string) __('Request #%1 denied.', $id));
+            $this->messageManager->addSuccessMessage((string) __('Request #%1 denied.', ($request->getIncrementId() ?: (string) $id)));
         } catch (NoSuchEntityException) {
             $this->messageManager->addErrorMessage((string) __('Request #%1 not found.', $id));
         } catch (DenialReasonRequiredException $e) {

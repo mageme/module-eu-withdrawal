@@ -322,7 +322,7 @@
     // ---- Action bar — primary button on top, full width ----
     // Both Cancel and primary action share the exact same metrics (height /
     // padding / radius / font) so they read as a pair. Outlined gets a
-    // stronger border (#cbd1da) than the default very-faint @mm-eu-w-border
+    // stronger border (@mm-eu-w-border-strong) than the default very-faint @mm-eu-w-border
     // so it doesn't disappear into the page background.
     .mm-eu-w-action-bar { padding-top: 16px; }
     .mm-eu-w-action-bar > .mm-eu-w-link--back {
@@ -342,6 +342,6 @@
         border-radius: @mm-eu-w-radius;
     }
     .column.main .mm-eu-w-action-bar .mm-eu-w-btn--outlined {
-        border-color: #cbd1da;
+        border-color: @mm-eu-w-border-strong;
     }
 }

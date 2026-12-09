@@ -8,8 +8,11 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Block\Sales\Order;
 
 use MageMe\EUWithdrawal\Api\Data\RequestInterface;
+use MageMe\EUWithdrawal\Api\Seal\SealKindResolverInterface;
+use MageMe\EUWithdrawal\Model\Customer\CustomerIdentity;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
 use MageMe\EUWithdrawal\Model\Customer\OrderWithdrawalHistoryService;
+use MageMe\EUWithdrawal\Model\Customer\RequestStatusLabels;
 use MageMe\EUWithdrawal\Model\Customer\WithdrawalRequestView;
 use MageMe\EUWithdrawal\Model\Frontend\Dto\PerOrderEligibility;
 use MageMe\EUWithdrawal\Model\Frontend\FooterLinkLabelResolver;
@@ -17,6 +20,9 @@ use MageMe\EUWithdrawal\Model\Frontend\OrderEligibilityResolver;
 use MageMe\EUWithdrawal\Model\Frontend\PeriodDaysConfigReader;
 use MageMe\EUWithdrawal\Model\Frontend\ReasonsConfigReader;
 use MageMe\EUWithdrawal\Model\ModuleConfig;
+use MageMe\EUWithdrawal\Model\Seal\SealKind;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
+use MageMe\EUWithdrawal\Service\DigitalContentDetector;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Image as ImageHelper;
 use Magento\Framework\Data\Form\FormKey;
@@ -42,6 +48,8 @@ class WithdrawalsSection extends Template
     /** @var array<int, \Magento\Sales\Api\Data\OrderItemInterface>|null */
     private ?array $orderItemsByOid = null;
 
+    private ?CustomerIdentity $identity = null;
+
     /**
      * Constructor.
      *
@@ -58,6 +66,7 @@ class WithdrawalsSection extends Template
      * @param ProductRepositoryInterface $productRepository
      * @param ImageHelper $imageHelper
      * @param ModuleConfig $moduleConfig
+     * @param RequestStatusLabels $statusLabels
      * @param array $data
      */
     public function __construct(
@@ -75,6 +84,10 @@ class WithdrawalsSection extends Template
         private readonly ImageHelper $imageHelper,
         private readonly ModuleConfig $moduleConfig,
         private readonly PeriodDaysConfigReader $periodDays,
+        private readonly SealKindResolverInterface $sealKind,
+        private readonly DigitalContentDetector $digitalDetector,
+        private readonly WaiverEventReader $waiverEvents,
+        private readonly RequestStatusLabels $statusLabels,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -90,26 +103,14 @@ class WithdrawalsSection extends Template
      */
     public function getStatusReason(WithdrawalRequestView $request): ?array
     {
-        // First-class request state (StatusMachine persists it); the Pro audit
-        // log keeps the immutable history but is not required to display this.
-        $note       = (string) ($request->statusChangeNote ?? '');
-        $legalBasis = (string) ($request->statusChangeLegalBasis ?? '');
-        $to         = $request->status;
-        $adminId    = (string) ($request->statusChangeActor ?? '');
-        if ($note === '' && $legalBasis === '') {
+        $label = $this->statusLabels->reason($request);
+        if ($label === null) {
             return null;
         }
-        $label = match ($to) {
-            RequestInterface::STATUS_DENIED    => (string) __('Reason for denial'),
-            RequestInterface::STATUS_CANCELLED => $adminId === 'customer-self'
-                ? (string) __('Your cancellation note')
-                : (string) __('Note from our team'),
-            default     => (string) __('Note from our team'),
-        };
         return [
             'label'       => $label,
-            'note'        => $note,
-            'legal_basis' => $legalBasis,
+            'note'        => (string) ($request->statusChangeNote ?? ''),
+            'legal_basis' => (string) ($request->statusChangeLegalBasis ?? ''),
         ];
     }
 
@@ -141,6 +142,7 @@ class WithdrawalsSection extends Template
                 existingRequestStatus: null,
             );
         }
+        $this->identity();
         return $this->eligibilityResolver->resolve((int) $order->getEntityId());
     }
 
@@ -155,8 +157,23 @@ class WithdrawalsSection extends Template
         }
         return $this->historyService->listForOrder(
             (int) $order->getEntityId(),
-            $this->identityFactory->create(),
+            $this->identity(),
         );
+    }
+
+    /**
+     * The visitor's identity, built once.
+     *
+     * Built before the first deadline: building it binds the time the deadline is measured at.
+     *
+     * @return CustomerIdentity
+     */
+    private function identity(): CustomerIdentity
+    {
+        if ($this->identity === null) {
+            $this->identity = $this->identityFactory->create();
+        }
+        return $this->identity;
     }
 
     /**
@@ -235,11 +252,11 @@ class WithdrawalsSection extends Template
     public function getCardHeading(): string
     {
         return match ($this->getCardState()) {
-            'eligible', 'eligible_pending' => (string) __('EU right of withdrawal'),
-            'pending'   => (string) __('Withdrawal right pending delivery'),
-            'expired'   => (string) __('Withdrawal window has ended'),
-            'submitted' => (string) __('Withdrawal already requested'),
-            'excluded'  => (string) __('Not eligible for withdrawal'),
+            'eligible', 'eligible_pending' => (string) __('EU Right of Withdrawal'),
+            'pending'   => (string) __('Withdrawal Right Pending Delivery'),
+            'expired'   => (string) __('Withdrawal Window Has Ended'),
+            'submitted' => (string) __('Withdrawal Already Requested'),
+            'excluded'  => (string) __('Not Eligible for Withdrawal'),
             default     => '',
         };
     }
@@ -282,14 +299,23 @@ class WithdrawalsSection extends Template
         $flags = [
             'is_perishable'      => 'perishable',
             'is_custom_made'     => 'custom_made',
-            'is_sealed_hygiene'  => 'sealed_hygiene',
-            'is_sealed_av'       => 'sealed_av',
-            'is_digital_content' => 'digital',
         ];
         $present = [];
+        $storeId = (int) $order->getStoreId();
         foreach ($order->getItems() ?? [] as $oi) {
             if ($oi->getParentItemId()) {
                 continue;
+            }
+            if ($this->digitalDetector->isDigitalItem($oi)
+                && $this->waiverEvents->hasBothConsents((int) $order->getEntityId(), (int) $oi->getItemId())
+            ) {
+                $present['digital'] = true;
+            }
+            $sealKind = $this->sealKind->resolve((int) $oi->getProductId(), $storeId);
+            if ($sealKind === SealKind::HYGIENE) {
+                $present['sealed_hygiene'] = true;
+            } elseif ($sealKind === SealKind::AV) {
+                $present['sealed_av'] = true;
             }
             try {
                 $product = $this->productRepository->get((string) $oi->getSku());
@@ -305,11 +331,11 @@ class WithdrawalsSection extends Template
         }
         $messages = [
             'perishable' => [
-                (string) __('This order contains a perishable item that cannot be returned (food with short shelf life, fresh flowers, etc.).'),
+                (string) __('This order contains a perishable item that is excluded from withdrawal (food with short shelf life, fresh flowers, etc.).'),
                 'Art. 16(d) Directive 2011/83/EU',
             ],
             'custom_made' => [
-                (string) __('This order contains a custom-made or personalised item that cannot be returned.'),
+                (string) __('This order contains a custom-made or personalised item that is excluded from withdrawal.'),
                 'Art. 16(c) Directive 2011/83/EU',
             ],
             'sealed_hygiene' => [
@@ -392,18 +418,20 @@ class WithdrawalsSection extends Template
     }
 
     /**
-     * Same-page return URL the cancel form posts so the customer lands back
+     * Same-page return path the cancel form posts so the customer lands back
      * on the order view after the redirect (instead of the generic
-     * /withdraw-contract landing). Customer\Controller\Cancel validates
-     * same-host before honouring it.
+     * /withdraw-contract landing). Controller\Withdraw\Cancel honours only a
+     * path on this shop, so the scheme and host are left out.
      */
     public function getCurrentPageUrl(): string
     {
         $order = $this->getOrder();
-        if ($order === null) {
-            return $this->getUrl('sales/order/history');
-        }
-        return $this->getUrl('sales/order/view', ['order_id' => (int) $order->getEntityId()]);
+        $url = $order === null
+            ? $this->getUrl('sales/order/history')
+            : $this->getUrl('sales/order/view', ['order_id' => (int) $order->getEntityId()]);
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        $query = (string) parse_url($url, PHP_URL_QUERY);
+        return ($path !== '' ? $path : '/') . ($query !== '' ? '?' . $query : '');
     }
 
     /**
@@ -467,8 +495,8 @@ class WithdrawalsSection extends Template
     public function getStatusBadge(string $status): array
     {
         return match ($status) {
-            RequestInterface::STATUS_PENDING       => ['label' => (string) __('In progress'),           'bg' => '#fef3c7', 'fg' => '#92400e', 'hidden' => false],
-            RequestInterface::STATUS_APPROVED        => ['label' => (string) __('Refund issued'),         'bg' => '#dcfce7', 'fg' => '#166534', 'hidden' => false],
+            RequestInterface::STATUS_PENDING       => ['label' => (string) __('In Progress'),           'bg' => '#fef3c7', 'fg' => '#92400e', 'hidden' => false],
+            RequestInterface::STATUS_APPROVED        => ['label' => (string) __('Approved'),         'bg' => '#dcfce7', 'fg' => '#166534', 'hidden' => false],
             RequestInterface::STATUS_DENIED          => ['label' => (string) __('Denied'),                'bg' => '#fee2e2', 'fg' => '#991b1b', 'hidden' => false],
             RequestInterface::STATUS_CANCELLED       => ['label' => (string) __('Cancelled'),             'bg' => '#e5e7eb', 'fg' => '#374151', 'hidden' => false],
             RequestInterface::STATUS_ANONYMISED      => ['label' => '',                                    'bg' => '',         'fg' => '',         'hidden' => true],

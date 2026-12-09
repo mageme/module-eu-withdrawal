@@ -8,12 +8,16 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Observer;
 
 use MageMe\EUWithdrawal\Model\ModuleConfig;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverConsentCheck;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverEventWriter;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Sales\Api\Data\OrderInterface;
+use Magento\Sales\Api\Data\OrderItemInterface;
 use Psr\Log\LoggerInterface;
 
 class PromoteWaiverEventsOnOrderPlace implements ObserverInterface
@@ -28,6 +32,8 @@ class PromoteWaiverEventsOnOrderPlace implements ObserverInterface
      * @param WaiverEventReader $reader
      * @param ModuleConfig $moduleConfig
      * @param LoggerInterface $logger
+     * @param WaiverEventWriter $writer
+     * @param WaiverConsentCheck $consentCheck
      */
     public function __construct(
         private readonly ResourceConnection $resource,
@@ -35,6 +41,8 @@ class PromoteWaiverEventsOnOrderPlace implements ObserverInterface
         private readonly WaiverEventReader $reader,
         private readonly ModuleConfig $moduleConfig,
         private readonly LoggerInterface $logger,
+        private readonly WaiverEventWriter $writer,
+        private readonly WaiverConsentCheck $consentCheck,
     ) {
     }
 
@@ -59,31 +67,22 @@ class PromoteWaiverEventsOnOrderPlace implements ObserverInterface
             $conn = $this->resource->getConnection();
             $table = $this->resource->getTableName(self::TABLE);
 
-            $conn->beginTransaction();
-            try {
-                foreach ($order->getAllVisibleItems() as $item) {
-                    $quoteItemId = (int) $item->getQuoteItemId();
-                    if ($quoteItemId <= 0) {
-                        continue;
-                    }
-                    $conn->update(
-                        $table,
-                        [
-                            'order_id' => (int) $order->getEntityId(),
-                            'order_item_id' => (int) $item->getItemId(),
-                            'customer_email' => (string) $order->getCustomerEmail(),
-                            'product_sku' => (string) $item->getSku(),
-                        ],
-                        [
-                            'order_id = ?' => 0,
-                            'quote_item_id = ?' => $quoteItemId,
-                        ],
-                    );
+            $lines = [];
+            foreach ($order->getAllVisibleItems() as $item) {
+                $quoteItemId = (int) $item->getQuoteItemId();
+                if ($quoteItemId > 0) {
+                    $lines[$quoteItemId] = $item;
                 }
-                $conn->commit();
-            } catch (\Throwable $t) {
-                $conn->rollBack();
-                throw $t;
+            }
+            if ($lines !== []) {
+                $this->writer->withCartLinesLock(
+                    array_keys($lines),
+                    function () use ($conn, $table, $order, $lines) {
+                        foreach ($lines as $quoteItemId => $item) {
+                            $this->bindWaiver($conn, $table, $order, $item, $quoteItemId);
+                        }
+                    }
+                );
             }
 
             $orderId = (int) $order->getEntityId();
@@ -122,5 +121,46 @@ class PromoteWaiverEventsOnOrderPlace implements ObserverInterface
                 ['exception' => $t],
             );
         }
+    }
+
+    /**
+     * Bind the cart line's waiver to the order line: the affirmation, the express consent and the acknowledgment
+     * recorded since the line's last revoke, whatever wording they were given to. A line that lacks one of them keeps
+     * its records unbound, so the order is placed without the waiver.
+     * The binding runs after the order is saved, so a revoke that commits while the order is being placed (during the
+     * payment call, for example) leaves the order without its waiver, and the consumer keeps the right of withdrawal.
+     *
+     * @param AdapterInterface $conn
+     * @param string $table
+     * @param OrderInterface $order
+     * @param OrderItemInterface $item
+     * @param int $quoteItemId
+     * @return void
+     */
+    private function bindWaiver(
+        AdapterInterface $conn,
+        string $table,
+        OrderInterface $order,
+        OrderItemInterface $item,
+        int $quoteItemId,
+    ): void {
+        $eventIds = $this->consentCheck->countingSet($this->reader->findQuoteEvents($quoteItemId));
+        if ($eventIds === []) {
+            return;
+        }
+        $conn->update(
+            $table,
+            [
+                'order_id' => (int) $order->getEntityId(),
+                'order_item_id' => (int) $item->getItemId(),
+                'customer_email' => (string) $order->getCustomerEmail(),
+                'product_sku' => (string) $item->getSku(),
+            ],
+            [
+                'order_id = ?' => 0,
+                'quote_item_id = ?' => $quoteItemId,
+                'event_id IN (?)' => $eventIds,
+            ],
+        );
     }
 }

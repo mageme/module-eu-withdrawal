@@ -12,6 +12,8 @@ use MageMe\EUWithdrawal\Block\Email\ItemsTableFactory;
 use MageMe\EUWithdrawal\Block\Email\LayoutFactory;
 use Magento\Framework\App\Area;
 use Magento\Framework\Mail\Template\TransportBuilder;
+use Magento\Framework\Mail\TransportInterface;
+use Magento\Framework\UrlInterface;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 
@@ -66,7 +68,7 @@ class ReceiptTransport
             $template = self::TEMPLATE_FALLBACK;
         }
 
-        $this->mailScope->run($storeId, $locale, function () use ($template, $toEmail, $bccCsv, $vars, $storeId, $requestId): void {
+        $this->mailScope->send($storeId, $locale, function () use ($template, $toEmail, $bccCsv, $vars, $storeId, $requestId): TransportInterface {
             $layout = $this->layoutFactory->create();
             $layout->setData('store_id', $storeId);
             $layout->setData(
@@ -81,7 +83,10 @@ class ReceiptTransport
             $vars['support_email']     = $layout->getSupportEmail();
             $vars['contact_page_url']  = $layout->getContactUrl();
             $vars['store_name']        = $layout->getStoreName();
-            $vars['store_url']         = $store->getBaseUrl();
+            $vars['store_url']         = $store->getBaseUrl(
+                UrlInterface::URL_TYPE_LINK,
+                $store->isFrontUrlSecure() ?: null,
+            );
             $vars['consumer_email']    = $toEmail;
 
             if ($requestId !== null) {
@@ -126,7 +131,7 @@ class ReceiptTransport
                 $this->transportBuilder->addBcc($bcc);
             }
 
-            $this->transportBuilder->getTransport()->sendMessage();
+            return $this->transportBuilder->getTransport();
         });
     }
 

@@ -66,6 +66,7 @@ class LayoutProcessorPlugin
         // becomes underscore in the URL path).
         $step['config']['contextUrl'] = $this->url->getUrl('withdraw-contract/withdraw_waiver/context');
         $step['config']['saveUrl']    = $this->url->getUrl('withdraw-contract/withdraw_waiver/save');
+        $step['config']['revokeUrl']  = $this->url->getUrl('withdraw-contract/withdraw_waiver/revoke');
         // Server-computed flag lets the step register with step-navigator
         // synchronously in initialize(), instead of waiting for the async
         // context fetch: the progress bar reads the already-registered steps to

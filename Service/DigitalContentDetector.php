@@ -23,6 +23,7 @@ class DigitalContentDetector
     public const STRATEGY_VIRTUAL = 'virtual';
     public const STRATEGY_BUNDLE = 'bundle_contains_digital';
     public const STRATEGY_ATTRIBUTE = 'custom_attribute';
+    public const ATTR_PERFORMANCE_REPORTED = 'is_performance_reported';
 
     /** @var array<string, ?ProductInterface> */
     private array $productCache = [];
@@ -73,20 +74,7 @@ class DigitalContentDetector
         }
         if (in_array(self::STRATEGY_ATTRIBUTE, $strategies, true)) {
             $code = (string) ($this->scopeConfig->getValue(self::CFG_ATTR, ScopeInterface::SCOPE_STORE) ?: 'is_digital_content');
-            // Quote-item product instances are loaded with a limited attribute
-            // set, so getCustomAttribute() returns null for EAV attributes
-            // outside the `quote_item_product` attribute group. Reload the
-            // full product (cached per request) before checking the flag.
-            $value = $product->getCustomAttribute($code)?->getValue()
-                ?? $product->getData($code);
-            if ($value === null) {
-                $full = $this->loadFullProduct($product);
-                if ($full !== null) {
-                    $value = $full->getCustomAttribute($code)?->getValue()
-                        ?? $full->getData($code);
-                }
-            }
-            if ((int) $value === 1) {
+            if ($this->hasFlag($product, $code)) {
                 return true;
             }
         }
@@ -112,8 +100,14 @@ class DigitalContentDetector
     }
 
     /**
-     * Whether a cart/order line counts as digital: its own product, or — when the
-     * `bundle_contains_digital` strategy is enabled — any child of a composite line.
+     * Whether a cart/order line is Art. 16(m) digital content the waiver applies to.
+     *
+     * A line counts only when a detection strategy matches it and a start of
+     * performance can actually be recorded for it: a download of a downloadable
+     * product, or a report from the store's integration for a product flagged
+     * with ATTR_PERFORMANCE_REPORTED. A configurable line counts through a
+     * downloadable variant; a bundle, with the `bundle_contains_digital`
+     * strategy, through a child that counts on its own.
      *
      * @param \Magento\Quote\Model\Quote\Item|\Magento\Sales\Model\Order\Item $item
      * @return bool
@@ -121,19 +115,78 @@ class DigitalContentDetector
     public function isDigitalItem($item): bool
     {
         $product = $item->getProduct();
-        if ($product instanceof ProductInterface && $this->isDigitalProduct($product)) {
-            return true;
-        }
-        if (!in_array(self::STRATEGY_BUNDLE, $this->strategies(), true)) {
+        if (!$product instanceof ProductInterface) {
             return false;
         }
+        if ($this->isDigitalProduct($product) && $this->canRecordPerformance($product)) {
+            return true;
+        }
+        $type = (string) $product->getTypeId();
         foreach ($this->childItems($item) as $child) {
             $childProduct = $child->getProduct();
-            if ($childProduct instanceof ProductInterface && $this->isDigitalProduct($childProduct)) {
+            if (!$childProduct instanceof ProductInterface || !$this->isDigitalProduct($childProduct)) {
+                continue;
+            }
+            if ($type === 'configurable' && (string) $childProduct->getTypeId() === 'downloadable') {
+                return true;
+            }
+            if ($type === 'bundle'
+                && in_array(self::STRATEGY_BUNDLE, $this->strategies(), true)
+                && $this->canRecordPerformance($childProduct)
+            ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a start of performance can be recorded for the product.
+     *
+     * @param ProductInterface $product
+     * @return bool
+     */
+    public function canRecordPerformance(ProductInterface $product): bool
+    {
+        return (string) $product->getTypeId() === 'downloadable'
+            || $this->isPerformanceReported($product);
+    }
+
+    /**
+     * Whether the store's integration reports the start of performance of the product.
+     *
+     * @param ProductInterface $product
+     * @return bool
+     */
+    public function isPerformanceReported(ProductInterface $product): bool
+    {
+        return $this->hasFlag($product, self::ATTR_PERFORMANCE_REPORTED);
+    }
+
+    /**
+     * Whether a Yes/No product attribute is Yes.
+     *
+     * Quote-item product instances are loaded with a limited attribute set, so
+     * getCustomAttribute() returns null for EAV attributes outside the
+     * `quote_item_product` attribute group. The full product (cached per
+     * request) is reloaded before the flag is read.
+     *
+     * @param ProductInterface $product
+     * @param string $code
+     * @return bool
+     */
+    private function hasFlag(ProductInterface $product, string $code): bool
+    {
+        $value = $product->getCustomAttribute($code)?->getValue()
+            ?? $product->getData($code);
+        if ($value === null) {
+            $full = $this->loadFullProduct($product);
+            if ($full !== null) {
+                $value = $full->getCustomAttribute($code)?->getValue()
+                    ?? $full->getData($code);
+            }
+        }
+        return (int) $value === 1;
     }
 
     /**

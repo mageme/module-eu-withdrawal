@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Observer;
 
 use MageMe\EUWithdrawal\Model\Waiver\PerformanceDetector;
+use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Sales\Api\OrderItemRepositoryInterface;
@@ -29,11 +30,13 @@ class MarkPerformanceOnDownloadablePurchased implements ObserverInterface
      * @param PerformanceDetector $performance
      * @param OrderItemRepositoryInterface $orderItemRepo
      * @param LoggerInterface $logger
+     * @param WaiverEventReader $waiverEvents
      */
     public function __construct(
         private readonly PerformanceDetector $performance,
         private readonly OrderItemRepositoryInterface $orderItemRepo,
         private readonly LoggerInterface $logger,
+        private readonly WaiverEventReader $waiverEvents,
     ) {
     }
 
@@ -63,9 +66,16 @@ class MarkPerformanceOnDownloadablePurchased implements ObserverInterface
         } catch (\Throwable) {
             return;
         }
+        $orderId = (int) $orderItem->getOrderId();
+        // A download before the waiver confirmation was sent is not a start of
+        // performance Art. 16(m) can rely on; a later download records it.
+        $consentLineId = (int) $orderItem->getParentItemId() ?: $orderItemId;
+        if ($this->waiverEvents->confirmationSentAt($orderId, $consentLineId) === null) {
+            return;
+        }
         try {
             $this->performance->markStarted(
-                (int) $orderItem->getOrderId(),
+                $orderId,
                 $orderItemId,
                 PerformanceDetector::TRIGGER_DOWNLOADABLE,
             );

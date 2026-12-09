@@ -13,13 +13,13 @@ use Magento\Framework\View\Element\Template;
 class ProgressStepper extends Template
 {
     private const STEPS = [
-        1 => ['title' => 'Find order',         'subtitle' => 'Enter your order number and email'],
-        2 => ['title' => 'Select items',       'subtitle' => 'Choose items to return (partial withdrawal)'],
-        3 => ['title' => 'Review & confirm',   'subtitle' => 'Review your return details and confirm'],
-        4 => ['title' => 'Request submitted',  'subtitle' => "We'll confirm your request by email"],
+        1 => ['title' => 'Find Order',         'subtitle' => 'Enter your order number and email'],
+        2 => ['title' => 'Select Items',       'subtitle' => 'Choose the items you want to withdraw'],
+        3 => ['title' => 'Review & Confirm',   'subtitle' => 'Review your withdrawal details and confirm'],
+        4 => ['title' => 'Request Submitted',  'subtitle' => "We'll confirm your request by email"],
     ];
 
-    private const STEP2_SUBTITLE_FULL_ORDER = 'Review the items to return';
+    private const STEP2_SUBTITLE_FULL_ORDER = 'Review the items in your withdrawal';
 
     private const STEP_SUBMITTED = 4;
 
@@ -68,7 +68,7 @@ class ProgressStepper extends Template
     public function getSteps(): array
     {
         $active = $this->getActiveStep();
-        $fullOrder = $this->selectionMode->isFullOrderMode();
+        $fullOrder = $this->selectionMode->isFullOrderMode($this->orderStoreId());
         $out = [];
         foreach (self::STEPS as $n => $meta) {
             $status = match (true) {
@@ -86,6 +86,31 @@ class ProgressStepper extends Template
             ];
         }
         return $out;
+    }
+
+    /**
+     * No steps on the Check Your Inbox page: the withdrawal continues from the emailed link, not on that page.
+     *
+     * @return string
+     */
+    protected function _toHtml(): string
+    {
+        $lookupForm = $this->getLayout()->getBlock(FindOrderForm::LAYOUT_NAME);
+        if ($lookupForm instanceof FindOrderForm && $lookupForm->isConfirmationSent()) {
+            return '';
+        }
+        return parent::_toHtml();
+    }
+
+    /**
+     * Store of the order the page's item selector shows; null on pages without one.
+     *
+     * @return ?int
+     */
+    private function orderStoreId(): ?int
+    {
+        $selector = $this->getLayout()->getBlock(ItemSelector::LAYOUT_NAME);
+        return $selector instanceof ItemSelector ? $selector->getOrderStoreId() : null;
     }
 
     /**

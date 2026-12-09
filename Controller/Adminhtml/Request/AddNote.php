@@ -56,7 +56,7 @@ class AddNote extends Action implements HttpPostActionInterface
         $note = mb_substr($note, 0, self::NOTE_MAX);
 
         try {
-            $this->requestRepository->get($id);
+            $request = $this->requestRepository->get($id);
         } catch (NoSuchEntityException) {
             return $this->respond($isAjax, false, (string) __('Request #%1 not found.', $id), $id);
         }
@@ -93,11 +93,11 @@ class AddNote extends Action implements HttpPostActionInterface
                     'note_text'  => $note,
                     'created_at' => $now,
                     'actor'      => $actorName,
-                    'message'    => (string) __('Note added to request #%1.', $id),
+                    'message'    => (string) __('Note added to request #%1.', ($request->getIncrementId() ?: (string) $id)),
                 ]);
         }
 
-        $this->messageManager->addSuccessMessage((string) __('Note added to request #%1.', $id));
+        $this->messageManager->addSuccessMessage((string) __('Note added to request #%1.', ($request->getIncrementId() ?: (string) $id)));
         return $this->resultRedirectFactory->create()->setPath('*/request/edit', ['request_id' => $id]);
     }
 

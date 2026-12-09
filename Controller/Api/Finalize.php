@@ -7,18 +7,17 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Controller\Api;
 
-use MageMe\EUWithdrawal\Api\ItemRepositoryInterface;
-use MageMe\EUWithdrawal\Api\RequestRepositoryInterface;
-use MageMe\EUWithdrawal\Exception\ItemCapacityExceededException;
-use MageMe\EUWithdrawal\Exception\NoEligibleItemsException;
-use MageMe\EUWithdrawal\Model\Frontend\ReasonsConfigReader;
+use MageMe\EUWithdrawal\Api\PublicRefusalInterface;
+use MageMe\EUWithdrawal\Model\Customer\CustomerIdentity;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
-use MageMe\EUWithdrawal\Model\Lookup\OrderLookupByIncrementId;
-use MageMe\EUWithdrawal\Model\Request\CreateRequestInput;
-use MageMe\EUWithdrawal\Model\Request\RequestCreator;
-use MageMe\EUWithdrawal\Model\Request\StatementIdentityResolver;
-use MageMe\EUWithdrawal\Model\Security\AntiEnumeration;
+use MageMe\EUWithdrawal\Model\Eligibility\DeadlineReferenceTime;
+use MageMe\EUWithdrawal\Model\Request\SubmissionInputNormalizer;
+use MageMe\EUWithdrawal\Model\Request\SubmitCommand;
+use MageMe\EUWithdrawal\Model\Request\SubmitOutcome;
+use MageMe\EUWithdrawal\Model\Request\WithdrawalSubmissionService;
+use MageMe\EUWithdrawal\Model\Security\ClientIp;
 use MageMe\EUWithdrawal\Model\Security\ResponseTimer;
+use MageMe\EUWithdrawal\Model\Session as WithdrawalSession;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
@@ -28,10 +27,11 @@ use Magento\Framework\Controller\Result\Json as JsonResult;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Data\Form\FormKey\Validator as FormKeyValidator;
+use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\Locale\ResolverInterface as LocaleResolverInterface;
-use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -44,50 +44,64 @@ use Psr\Log\LoggerInterface;
  *
  * CSRF: form_key accepted from header `X-Magento-Form-Key` OR from body key
  * `form_key` / `formKey`. Validated via Magento's FormKey validator.
+ *
+ * The body is read once for both. A body over MAX_BODY_BYTES, of any content type, is refused before it is read or its
+ * parsed POST data is used, and lists over the limits of the REST API (MAX_LIST_ENTRIES each, MAX_LIST_VALUES counted
+ * recursively across them) are refused; both get the answer of a payload without an order, wherever the form key
+ * was sent.
  */
 class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
 {
+    public const MAX_BODY_BYTES = 1048576;
+    public const MAX_LIST_ENTRIES = 250;
+    public const MAX_LIST_VALUES = 2500;
+
+    private const LISTS = ['items', 'itemReasons', 'itemSeal', 'item_seal_opened'];
+
+    /**
+     * @var array<string, mixed>|null the body as read; null when refused
+     */
+    private ?array $payload = null;
+
+    private bool $payloadRead = false;
+
     /**
      * Constructor.
      *
      * @param HttpRequestInterface $request
      * @param JsonFactory $jsonFactory
-     * @param RequestCreator $requestCreator
-     * @param AntiEnumeration $antiEnumeration
+     * @param WithdrawalSubmissionService $submissionService
+     * @param SubmissionInputNormalizer $normalizer
      * @param CustomerSession $customerSession
      * @param StoreManagerInterface $storeManager
      * @param ResponseTimer $responseTimer
      * @param FormKeyValidator $formKeyValidator
-     * @param OrderLookupByIncrementId $orderLookup
-     * @param ItemRepositoryInterface $itemRepository
      * @param PriceCurrencyInterface $priceCurrency
      * @param UrlInterface $urlBuilder
      * @param LoggerInterface $logger
      * @param CustomerIdentityFactory $identityFactory
-     * @param RequestRepositoryInterface $requestRepository
-     * @param ReasonsConfigReader $reasonsConfig
+     * @param WithdrawalSession $withdrawalSession
      * @param LocaleResolverInterface $localeResolver
-     * @param StatementIdentityResolver $statementIdentity
+     * @param ClientIp $clientIp
+     * @param DeadlineReferenceTime $deadlineReferenceTime
      */
     public function __construct(
         private readonly HttpRequestInterface $request,
         private readonly JsonFactory $jsonFactory,
-        private readonly RequestCreator $requestCreator,
-        private readonly AntiEnumeration $antiEnumeration,
+        private readonly WithdrawalSubmissionService $submissionService,
+        private readonly SubmissionInputNormalizer $normalizer,
         private readonly CustomerSession $customerSession,
         private readonly StoreManagerInterface $storeManager,
         private readonly ResponseTimer $responseTimer,
         private readonly FormKeyValidator $formKeyValidator,
-        private readonly OrderLookupByIncrementId $orderLookup,
-        private readonly ItemRepositoryInterface $itemRepository,
         private readonly PriceCurrencyInterface $priceCurrency,
         private readonly UrlInterface $urlBuilder,
         private readonly LoggerInterface $logger,
         private readonly CustomerIdentityFactory $identityFactory,
-        private readonly RequestRepositoryInterface $requestRepository,
-        private readonly ReasonsConfigReader $reasonsConfig,
+        private readonly WithdrawalSession $withdrawalSession,
         private readonly LocaleResolverInterface $localeResolver,
-        private readonly StatementIdentityResolver $statementIdentity,
+        private readonly ClientIp $clientIp,
+        private readonly DeadlineReferenceTime $deadlineReferenceTime,
     ) {
     }
 
@@ -101,76 +115,72 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
         $this->responseTimer->start();
         $result = $this->jsonFactory->create();
         $payload = $this->readPayload();
-
-        $orderIncrementId = trim((string) ($payload['orderId'] ?? $payload['order_id'] ?? ''));
-        $email = trim((string) ($payload['email'] ?? ''));
-        $name = trim((string) ($payload['name'] ?? ''));
-        $itemsRaw = $payload['items'] ?? [];
-        $itemReasonsRaw = $payload['itemReasons'] ?? [];
-
-        if ($this->customerSession->isLoggedIn()) {
-            ['name' => $name, 'email' => $email] = $this->statementIdentity->resolve(null);
-        } else {
-            // Guest flow: pull name/email from the bound order (verified via
-            // magic-link token OR Lookup-session). Refuses to trust whatever
-            // the JS payload contained — server is authoritative.
-            $identity = $this->identityFactory->create();
-            $guestOrder = null;
-            if ($identity->boundOrderEntityId !== null && $orderIncrementId !== '') {
-                $byId = $this->orderLookup->find($orderIncrementId);
-                if ($byId !== null && (int) $byId->getEntityId() === $identity->boundOrderEntityId) {
-                    $guestOrder = $byId;
-                }
-            }
-            if ($guestOrder !== null) {
-                ['name' => $name, 'email' => $email] = $this->statementIdentity->resolve($guestOrder);
-            }
-        }
-
-        if ($orderIncrementId === '' || $email === '' || $name === '') {
+        if ($payload === null) {
             return $this->uniformFail($result);
         }
 
-        $items = $this->normalizeItems($itemsRaw);
+        $orderIncrementId = trim((string) ($payload['orderId'] ?? $payload['order_id'] ?? ''));
 
-        // The per-item seal declaration is parsed and forwarded to RequestCreator,
-        // which performs the authoritative line-wide exclusion (Art. 16(e)/(i)).
-        $sealAnswers = $this->parseSealAnswers($payload);
+        // A signed-in customer files under the account; a guest files only for the order a magic-link
+        // token or the Lookup session verified, whatever email and name the JS payload carried.
+        if ($this->customerSession->isLoggedIn()) {
+            // A signed-in customer never files with the reference time of a guest's lookup link.
+            $this->deadlineReferenceTime->bind(null, null);
+            $identity = new CustomerIdentity((int) $this->customerSession->getCustomerId(), null);
+        } else {
+            $identity = $this->identityFactory->create();
+        }
+        if (!$identity->isLoggedIn() && $identity->boundOrderEntityId === null) {
+            return $this->uniformFail($result);
+        }
 
-        $itemReasons = $this->normalizeItemReasons($itemReasonsRaw, array_keys($items));
+        $command = new SubmitCommand(
+            orderNumber: $orderIncrementId,
+            email: trim((string) ($payload['email'] ?? '')),
+            name: trim((string) ($payload['name'] ?? '')),
+            items: is_array($payload['items'] ?? null) ? $payload['items'] : [],
+            itemReasons: is_array($payload['itemReasons'] ?? null) ? $payload['itemReasons'] : [],
+            sealAnswers: $this->parseSealAnswers($payload),
+            identity: $identity,
+            ip: $this->clientIp->get(),
+            userAgent: (string) $this->request->getServer('HTTP_USER_AGENT', ''),
+            locale: (string) $this->localeResolver->getLocale(),
+            referrerHost: $this->resolveReferrerHost(),
+        );
 
         try {
-            $input = new CreateRequestInput(
-                orderIncrementId: $orderIncrementId,
-                customerName: $name,
-                customerEmail: $email,
-                reasonText: null,
-                jurisdiction: 'EU',
-                locale: (string) $this->localeResolver->getLocale(),
-                ip: (string) $this->request->getServer('REMOTE_ADDR', ''),
-                userAgent: (string) $this->request->getServer('HTTP_USER_AGENT', ''),
-                customerId: $this->customerSession->isLoggedIn() ? (int) $this->customerSession->getCustomerId() : null,
-                items: $items,
-                itemReasons: $itemReasons,
-                referrerHost: $this->resolveReferrerHost(),
-                sealAnswers: $sealAnswers,
-            );
-            $created = $this->antiEnumeration->process(
-                $input,
-                fn (CreateRequestInput $i) => $this->requestCreator->create($i),
-            );
-        } catch (NoEligibleItemsException | ItemCapacityExceededException) {
-            return $this->fail($result, (string) __('Some items are no longer eligible. Please reload and try again.'));
+            $outcome = $this->submissionService->submit($command);
+        } catch (NoSuchEntityException $e) {
+            $this->logger->error('EUWithdrawal Finalize API failed: ' . $e->getMessage());
+            return $this->fail($result, (string) __('We could not process your request. Please try again.'));
+        } catch (LocalizedException $e) {
+            if ($e instanceof PublicRefusalInterface) {
+                $this->logger->warning('EUWithdrawal Finalize API refused: ' . $e->getMessage());
+                return $this->fail($result, $e->getMessage());
+            }
+            $this->logger->error('EUWithdrawal Finalize API failed: ' . $e->getMessage(), [
+                'exception' => $e,
+                'order_number' => $command->orderNumber,
+                'customer_id' => $identity->customerId,
+                'bound_order_id' => $identity->boundOrderEntityId,
+            ]);
+            return $this->fail($result, (string) __('We could not process your request. Please try again.'));
         } catch (\Throwable $e) {
             $this->logger->error('EUWithdrawal Finalize API failed: ' . $e->getMessage());
             return $this->fail($result, (string) __('We could not process your request. Please try again.'));
         }
 
-        if ($created === null || !$created->isSuccess()) {
-            return $this->uniformFail($result);
+        switch ($outcome->status) {
+            case SubmitOutcome::STATUS_ACCEPTED:
+                $this->rememberRequest((int) $outcome->requestId);
+                return $this->success($result, $outcome);
+            case SubmitOutcome::STATUS_THROTTLED:
+                return $this->fail($result, (string) $outcome->message);
+            case SubmitOutcome::STATUS_REFUSED:
+                return $this->fail($result, (string) __('Some items are no longer eligible. Please reload and try again.'));
+            default:
+                return $this->uniformFail($result);
         }
-
-        return $this->success($result, (int) $created->getRequestId(), $orderIncrementId, $email);
     }
 
     private function resolveReferrerHost(): ?string
@@ -187,64 +197,30 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
      * Success.
      *
      * @param JsonResult $result
-     * @param int $requestId
-     * @param string $orderIncrementId
-     * @param string $customerEmail
+     * @param SubmitOutcome $outcome
      * @return JsonResult
      */
-    private function success(JsonResult $result, int $requestId, string $orderIncrementId, string $customerEmail): JsonResult
+    private function success(JsonResult $result, SubmitOutcome $outcome): JsonResult
     {
-        $order = $this->orderLookup->find($orderIncrementId);
-        $currency = $order !== null ? (string) $order->getOrderCurrencyCode() : 'EUR';
+        $currency = (string) $outcome->currency;
         $items = [];
-        $itemsTotal = 0.0;
-
-        try {
-            $withdrawalItems = $this->itemRepository->getByRequest($requestId);
-            foreach ($withdrawalItems as $wi) {
-                $refund = (float) $wi->getRefundAmount();
-                $itemsTotal += $refund;
-                $orderItem = $order?->getItemById((int) $wi->getOrderItemId());
-                $items[] = [
-                    'name' => $orderItem !== null ? (string) $orderItem->getName() : (string) __('Item'),
-                    'qty' => (int) $wi->getQty(),
-                    'priceFormatted' => $this->formatPrice($refund, $currency),
-                ];
-            }
-        } catch (\Throwable $e) {
-            $this->logger->warning('EUWithdrawal Finalize summary hydration failed: ' . $e->getMessage());
+        foreach ($outcome->items as $line) {
+            $items[] = [
+                'name' => $line['name'],
+                'qty' => $line['qty'],
+                'priceFormatted' => $this->formatPrice((float) $line['price'], $currency, (int) $outcome->requestId),
+            ];
         }
-
-        // Pull the real (prefix + padded) increment_id plus the frozen
-        // shipping + order-level adjustment from the persisted request, so the
-        // summary total matches RefundCalculator, the receipt and the order
-        // view. RequestCreator already applies the merchant prefix at insert
-        // time, so increment_id is authoritative; falls back to the numeric id.
-        $incrementId = (string) $requestId;
-        $shippingRefund = 0.0;
-        $orderAdjustment = 0.0;
-        try {
-            $request = $this->requestRepository->get($requestId);
-            $candidate = (string) $request->getIncrementId();
-            if ($candidate !== '') {
-                $incrementId = $candidate;
-            }
-            $shippingRefund = (float) $request->getShippingRefund();
-            $orderAdjustment = (float) $request->getOrderAdjustmentRefund();
-        } catch (\Throwable) {
-            // keep numeric fallback + zero shipping/adjustment
-        }
-
         $this->responseTimer->pad(200);
         return $result->setData([
             'ok' => true,
-            'requestId' => $requestId,
-            'incrementId' => $incrementId,
-            'customerEmail' => $customerEmail,
-            'totalRefundFormatted' => $this->formatPrice($itemsTotal + $shippingRefund + $orderAdjustment, $currency),
+            'requestId' => $outcome->requestId,
+            'incrementId' => $outcome->incrementId,
+            'customerEmail' => $outcome->customerEmail,
+            'totalRefundFormatted' => $this->formatPrice((float) $outcome->totalRefund, $currency, (int) $outcome->requestId),
             'currency' => $currency,
             'items' => $items,
-            'viewReturnUrl' => $order !== null ? $this->getOrderViewUrl((int) $order->getEntityId()) : '',
+            'viewReturnUrl' => $this->viewReturnUrl($outcome),
         ]);
     }
 
@@ -277,8 +253,8 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
     }
 
     /**
-     * Parse the per-item seal declaration into subject_oid => opened? Accepts the SPA `itemSeal`
-     * and the form-parity `item_seal_opened`; 1 = opened, 0 = intact. Non 0/1 values are ignored.
+     * The per-item seal declaration: the SPA sends `itemSeal`, the form-parity field is
+     * `item_seal_opened`; an answer in the latter wins.
      *
      * @param array<string, mixed> $payload
      * @return array<int, bool>
@@ -288,88 +264,42 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
         $out = [];
         foreach (['itemSeal', 'item_seal_opened'] as $key) {
             $raw = $payload[$key] ?? null;
-            if (!is_array($raw)) {
-                continue;
-            }
-            foreach ($raw as $oid => $value) {
-                if (!is_numeric($oid) || !is_scalar($value)) {
-                    continue;
-                }
-                if ($value === 1 || $value === '1' || $value === true) {
-                    $out[(int) $oid] = true;
-                } elseif ($value === 0 || $value === '0' || $value === false) {
-                    $out[(int) $oid] = false;
-                }
+            if (is_array($raw)) {
+                $out = array_replace($out, $this->normalizer->sealAnswers($raw));
             }
         }
         return $out;
     }
 
     /**
-     * @param mixed $itemsRaw
-     * @return array<int, int>
+     * The request body, read once; null when it is over the size limit or its lists are over their limits.
+     *
+     * @return array<string, mixed>|null
      */
-    private function normalizeItems($itemsRaw): array
+    private function readPayload(): ?array
     {
-        if (!is_array($itemsRaw)) {
-            return [];
+        if (!$this->payloadRead) {
+            $this->payloadRead = true;
+            $payload = $this->decodePayload();
+            $this->payload = $payload !== null && $this->listsWithinLimits($payload) ? $payload : null;
         }
-        $out = [];
-        foreach ($itemsRaw as $key => $value) {
-            $id = (int) $key;
-            $qty = (int) $value;
-            if ($id > 0 && $qty > 0) {
-                $out[$id] = $qty;
-            }
-        }
-        return $out;
+        return $this->payload;
     }
 
     /**
-     * @param mixed $raw
-     * @param int[] $allowedOids
-     * @return array<int, array{code: ?string, text: ?string}>
+     * @return array<string, mixed>|null
      */
-    private function normalizeItemReasons($raw, array $allowedOids): array
-    {
-        if (!is_array($raw)) {
-            return [];
-        }
-        $allowedCodes = $this->reasonsConfig->getAllowedCodes();
-        $allowed = array_flip($allowedOids);
-        $out = [];
-        foreach ($raw as $key => $value) {
-            $oid = (int) $key;
-            if ($oid <= 0 || !isset($allowed[$oid]) || !is_array($value)) {
-                continue;
-            }
-            $code = isset($value['code']) && is_string($value['code']) ? trim($value['code']) : '';
-            $text = isset($value['text']) && is_string($value['text']) ? trim($value['text']) : '';
-            if ($code !== '' && !isset($allowedCodes[$code])) {
-                $code = '';
-            }
-            if (mb_strlen($text) > 500) {
-                $text = mb_substr($text, 0, 500);
-            }
-            if ($code === '' && $text === '') {
-                continue;
-            }
-            $out[$oid] = [
-                'code' => $code !== '' ? $code : null,
-                'text' => $text !== '' ? $text : null,
-            ];
-        }
-        return $out;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function readPayload(): array
+    private function decodePayload(): ?array
     {
         $contentType = (string) $this->request->getHeader('Content-Type');
+        if (!$this->declaredLengthWithinLimit($contentType)) {
+            return null;
+        }
         if (stripos($contentType, 'application/json') !== false) {
             $raw = (string) $this->request->getContent();
+            if (strlen($raw) > self::MAX_BODY_BYTES) {
+                return null;
+            }
             if ($raw === '') {
                 return [];
             }
@@ -380,37 +310,118 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
                 return [];
             }
         }
+        if (strlen((string) $this->request->getContent()) > self::MAX_BODY_BYTES) {
+            return null;
+        }
         $post = $this->request->getPost();
         return $post !== null ? (array) $post->toArray() : [];
     }
 
     /**
-     * Format price.
+     * Whether the body is within MAX_BODY_BYTES by its declared length, for every content type, before the body is
+     * read or the parsed POST data is used. A multipart body is never in the raw input, so its declared length is the
+     * only size there is to check: one without a length is refused.
      *
-     * @param float $amount
-     * @param string $currency
-     * @return string
+     * @param string $contentType
+     * @return bool
      */
-    private function formatPrice(float $amount, string $currency): string
+    private function declaredLengthWithinLimit(string $contentType): bool
     {
-        return (string) $this->priceCurrency->format(
-            $amount,
-            false,
-            PriceCurrencyInterface::DEFAULT_PRECISION,
-            null,
-            $currency,
+        $declared = max(
+            (int) $this->request->getHeader('Content-Length'),
+            (int) $this->request->getServer('CONTENT_LENGTH', ''),
         );
+        if ($declared > self::MAX_BODY_BYTES) {
+            return false;
+        }
+        return $declared > 0 || stripos($contentType, 'multipart/') === false;
     }
 
     /**
-     * Get order view url.
+     * Whether each list has at most MAX_LIST_ENTRIES entries and all lists together at most MAX_LIST_VALUES values.
      *
-     * @param int $orderEntityId
+     * @param array<string, mixed> $payload
+     * @return bool
+     */
+    private function listsWithinLimits(array $payload): bool
+    {
+        $values = 0;
+        foreach (self::LISTS as $key) {
+            if (!isset($payload[$key]) || !is_array($payload[$key])) {
+                continue;
+            }
+            if (count($payload[$key]) > self::MAX_LIST_ENTRIES) {
+                return false;
+            }
+            $values += count($payload[$key], COUNT_RECURSIVE);
+        }
+        return $values <= self::MAX_LIST_VALUES;
+    }
+
+    /**
+     * Format price; the plain amount when formatting fails, since the request is already stored.
+     *
+     * @param float $amount
+     * @param string $currency
+     * @param int $requestId
      * @return string
      */
-    private function getOrderViewUrl(int $orderEntityId): string
+    private function formatPrice(float $amount, string $currency, int $requestId): string
     {
-        return $this->urlBuilder->getUrl('sales/order/view', ['order_id' => $orderEntityId]);
+        try {
+            return (string) $this->priceCurrency->format(
+                $amount,
+                false,
+                PriceCurrencyInterface::DEFAULT_PRECISION,
+                null,
+                $currency,
+            );
+        } catch (\Throwable $e) {
+            $this->logger->warning(
+                'EUWithdrawal Finalize: price format for request ' . $requestId . ' failed: ' . $e->getMessage(),
+            );
+            return sprintf('%.2f %s', $amount, $currency);
+        }
+    }
+
+    /**
+     * Remember the request for the success page; the request is already stored, so a failing session only costs
+     * the page its own reference.
+     *
+     * @param int $requestId
+     * @return void
+     */
+    private function rememberRequest(int $requestId): void
+    {
+        try {
+            $this->withdrawalSession->setLastWithdrawalRequestId($requestId);
+        } catch (\Throwable $e) {
+            $this->logger->warning(
+                'EUWithdrawal Finalize: session write for request ' . $requestId . ' failed: ' . $e->getMessage(),
+            );
+        }
+    }
+
+    /**
+     * Link to the order the request was filed against; '' when it cannot be built, since the
+     * request is already stored.
+     *
+     * @param SubmitOutcome $outcome
+     * @return string
+     */
+    private function viewReturnUrl(SubmitOutcome $outcome): string
+    {
+        if ($outcome->orderEntityId === null) {
+            return '';
+        }
+        try {
+            return $this->urlBuilder->getUrl('sales/order/view', ['order_id' => $outcome->orderEntityId]);
+        } catch (\Throwable $e) {
+            $this->logger->warning(
+                'EUWithdrawal Finalize: order link for request ' . $outcome->requestId . ' failed: ' . $e->getMessage(),
+            );
+            return '';
+        }
     }
 
     /**
@@ -425,16 +436,18 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
     }
 
     /**
-     * Validate for csrf.
+     * Validate for csrf. A refused body passes: execute() answers it with the uniform failure and does nothing else.
      *
      * @param \Magento\Framework\App\RequestInterface $request
      * @return ?bool
      */
     public function validateForCsrf(\Magento\Framework\App\RequestInterface $request): ?bool
     {
-        $headerKey = (string) $this->request->getHeader('X-Magento-Form-Key');
-        $bodyKey = '';
         $payload = $this->readPayload();
+        if ($payload === null) {
+            return true;
+        }
+        $headerKey = (string) $this->request->getHeader('X-Magento-Form-Key');
         $bodyKey = (string) ($payload['formKey'] ?? $payload['form_key'] ?? '');
         $presented = $headerKey !== '' ? $headerKey : $bodyKey;
         if ($presented === '') {

@@ -9,7 +9,6 @@ namespace MageMe\EUWithdrawal\Model\Queue;
 
 use MageMe\EUWithdrawal\Model\Mail\MailScope;
 use MageMe\EUWithdrawal\Model\Notification\DlqAlerter;
-use MageMe\EUWithdrawal\Model\Waiver\PerformanceDetector;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverConfirmationBuilder;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverConfirmationDto;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEmailRenderer;
@@ -17,6 +16,7 @@ use MageMe\EUWithdrawal\Model\Waiver\WaiverEventReader;
 use MageMe\EUWithdrawal\Model\Waiver\WaiverEventWriter;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Event\ManagerInterface as EventManager;
+use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
 use Magento\Store\Model\ScopeInterface;
 use Psr\Log\LoggerInterface;
@@ -24,7 +24,6 @@ use Psr\Log\LoggerInterface;
 class WaiverConfirmationConsumer
 {
     public const XML_BCC = 'mageme_eu_withdrawal/digital_waiver/email/bcc_merchant';
-    public const XML_VIRTUAL_TIMER_ENABLED = 'mageme_eu_withdrawal/digital_waiver/virtual_timer_enabled';
 
     /**
      * Lease pushed onto the state row when a send is claimed, so a worker that
@@ -39,7 +38,6 @@ class WaiverConfirmationConsumer
      * @param WaiverConfirmationBuilder $builder
      * @param WaiverEmailRenderer $renderer
      * @param WaiverEventWriter $writer
-     * @param PerformanceDetector $performance
      * @param WaiverConfirmationStateRepository $stateRepo
      * @param RetryScheduler $retryScheduler
      * @param DlqAlerter $dlqAlerter
@@ -53,7 +51,6 @@ class WaiverConfirmationConsumer
         private readonly WaiverConfirmationBuilder $builder,
         private readonly WaiverEmailRenderer $renderer,
         private readonly WaiverEventWriter $writer,
-        private readonly PerformanceDetector $performance,
         private readonly WaiverConfirmationStateRepository $stateRepo,
         private readonly RetryScheduler $retryScheduler,
         private readonly DlqAlerter $dlqAlerter,
@@ -85,12 +82,15 @@ class WaiverConfirmationConsumer
             return;
         }
 
+        $order = null;
+        $customerSent = false;
         try {
             $order = $this->orderRepo->get($orderId);
             $dto = $this->builder->build($order);
             $storeId = (int) $order->getStoreId();
 
-            $this->sendEmails($dto, $storeId);
+            $this->sendCustomerEmail($dto, $storeId);
+            $customerSent = true;
             $this->writeConfirmationEvents($orderId, $dto);
             $this->stateRepo->markSent($orderId);
             $this->eventManager->dispatch('mageme_eu_withdrawal_audit_waiver_confirmation_sent', [
@@ -98,44 +98,79 @@ class WaiverConfirmationConsumer
                 'email'    => $dto->customerEmail,
                 'attempts' => ($state?->attempts ?? 0) + 1,
             ]);
-            $this->maybeStartVirtualTimers($orderId, $dto, $storeId);
+            $this->sendMerchantCopy($orderId, $dto, $storeId);
         } catch (\Throwable $e) {
             // Never re-throw: re-throwing makes Magento's MQ consumer reject(false)
             // and drop the message, so the Art. 11a(4) confirmation is lost with no
             // record. Persist retry/permanent state instead (MQ acks); the retry
             // cron republishes due rows. Mirrors ReceiptSendConsumer.
-            $this->scheduleRetryOrDlq($orderId, $state, $e);
+            if ($customerSent) {
+                // The customer has the email; a retry would send it twice. Without
+                // the confirmation record the item is simply not excluded.
+                $this->logger->error(
+                    'WaiverConfirmationConsumer: confirmation sent but not recorded: ' . $e->getMessage(),
+                    ['order_id' => $orderId],
+                );
+                try {
+                    // Terminal, so the retry cron never picks the claimed row up again.
+                    $this->stateRepo->markSent($orderId);
+                } catch (\Throwable $stateError) {
+                    $this->logger->critical(
+                        'WaiverConfirmationConsumer: confirmation sent, state not closed; check before the retry runs: '
+                        . $stateError->getMessage(),
+                        ['order_id' => $orderId],
+                    );
+                }
+                return;
+            }
+            $this->scheduleRetryOrDlq($orderId, $order, $state, $e);
         }
     }
 
     /**
-     * Send emails.
+     * Send the customer's confirmation.
      *
      * @param WaiverConfirmationDto $dto
      * @param int $storeId
      * @return void
      */
-    private function sendEmails(WaiverConfirmationDto $dto, int $storeId): void
+    private function sendCustomerEmail(WaiverConfirmationDto $dto, int $storeId): void
     {
-        // A scope per email: rendering a template ends the store emulation, so
-        // the merchant copy needs its own. The consumer copy follows the locale
-        // the waiver was signed in, the merchant copy the store's own.
-        $this->mailScope->run(
+        // The customer copy follows the locale the waiver was signed in.
+        $this->mailScope->send(
             $storeId,
             $dto->locale,
-            fn() => $this->renderer->renderConsumer($dto, $storeId)->sendMessage(),
+            fn() => $this->renderer->renderConsumer($dto, $storeId),
         );
+    }
 
-        $bccTo = (string) $this->config->getValue(
-            self::XML_BCC,
-            ScopeInterface::SCOPE_STORE,
-            $storeId
-        );
-        if ($bccTo !== '') {
-            $this->mailScope->run(
+    /**
+     * Send the merchant copy once the customer's confirmation is recorded.
+     *
+     * A failure is logged and not retried, so it never sends the customer's
+     * confirmation a second time.
+     *
+     * @param int $orderId
+     * @param WaiverConfirmationDto $dto
+     * @param int $storeId
+     * @return void
+     */
+    private function sendMerchantCopy(int $orderId, WaiverConfirmationDto $dto, int $storeId): void
+    {
+        $bccTo = (string) $this->config->getValue(self::XML_BCC, ScopeInterface::SCOPE_STORE, $storeId);
+        if ($bccTo === '') {
+            return;
+        }
+        try {
+            $this->mailScope->send(
                 $storeId,
                 '',
-                fn() => $this->renderer->renderMerchantBcc($dto, $storeId, $bccTo)->sendMessage(),
+                fn() => $this->renderer->renderMerchantBcc($dto, $storeId),
+            );
+        } catch (\Throwable $e) {
+            $this->logger->warning(
+                'WaiverConfirmationConsumer: merchant copy not sent: ' . $e->getMessage(),
+                ['order_id' => $orderId],
             );
         }
     }
@@ -162,42 +197,20 @@ class WaiverConfirmationConsumer
     }
 
     /**
-     * Maybe start virtual timers.
-     *
-     * @param int $orderId
-     * @param WaiverConfirmationDto $dto
-     * @param int $storeId
-     * @return void
-     */
-    private function maybeStartVirtualTimers(int $orderId, WaiverConfirmationDto $dto, int $storeId): void
-    {
-        $virtualTimerOn = (bool) $this->config->getValue(
-            self::XML_VIRTUAL_TIMER_ENABLED,
-            ScopeInterface::SCOPE_STORE,
-            $storeId
-        );
-        if ($virtualTimerOn) {
-            foreach ($dto->items as $item) {
-                if ($item->productType === 'virtual') {
-                    $this->performance->markStarted(
-                        $orderId,
-                        $item->orderItemId,
-                        PerformanceDetector::TRIGGER_VIRTUAL_TIMER
-                    );
-                }
-            }
-        }
-    }
-
-    /**
      * Schedule retry or dlq.
      *
      * @param int $orderId
+     * @param ?OrderInterface $order null when the order itself could not be loaded
      * @param ?WaiverConfirmationState $state
      * @param \Throwable $e
      * @return void
      */
-    private function scheduleRetryOrDlq(int $orderId, ?WaiverConfirmationState $state, \Throwable $e): void
+    private function scheduleRetryOrDlq(
+        int $orderId,
+        ?OrderInterface $order,
+        ?WaiverConfirmationState $state,
+        \Throwable $e,
+    ): void
     {
         $attempts = ($state?->attempts ?? 0) + 1;
         $nextAt = $this->retryScheduler->next(
@@ -206,7 +219,10 @@ class WaiverConfirmationConsumer
         );
         if ($nextAt === null) {
             $this->stateRepo->markPermanent($orderId, $e->getMessage());
-            $this->dlqAlerter->alert($orderId);
+            $this->dlqAlerter->alertWaiverConfirmation(
+                (string) ($order?->getIncrementId() ?? $orderId),
+                (int) ($order?->getStoreId() ?? 0),
+            );
             return;
         }
         $this->logger->warning(

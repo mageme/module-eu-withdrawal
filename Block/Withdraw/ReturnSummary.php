@@ -7,7 +7,9 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Block\Withdraw;
 
+use MageMe\EUWithdrawal\Model\Frontend\FormContext\WithdrawalFormContextProvider;
 use MageMe\EUWithdrawal\Model\Frontend\TaxDisplayConfig;
+use MageMe\EUWithdrawal\Model\Refund\RefundCalculator;
 use MageMe\EUWithdrawal\Model\Refund\ShippingAmountResolver;
 use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Framework\View\Element\Template;
@@ -21,6 +23,10 @@ class ReturnSummary extends Template
      *
      * @param Context $context
      * @param PriceCurrencyInterface $priceCurrency
+     * @param TaxDisplayConfig $taxDisplay
+     * @param ShippingAmountResolver $shippingAmounts
+     * @param WithdrawalFormContextProvider $formContext
+     * @param RefundCalculator $refundCalculator
      * @param array $data
      */
     public function __construct(
@@ -28,6 +34,8 @@ class ReturnSummary extends Template
         private readonly PriceCurrencyInterface $priceCurrency,
         private readonly TaxDisplayConfig $taxDisplay,
         private readonly ShippingAmountResolver $shippingAmounts,
+        private readonly WithdrawalFormContextProvider $formContext,
+        private readonly RefundCalculator $refundCalculator,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -42,7 +50,7 @@ class ReturnSummary extends Template
      */
     public function isInclTaxDisplay(): bool
     {
-        return $this->taxDisplay->showsGrossFigures();
+        return $this->taxDisplay->showsGrossFigures($this->orderStoreId());
     }
 
     /**
@@ -56,7 +64,7 @@ class ReturnSummary extends Template
      */
     public function isTaxLineHidden(): bool
     {
-        return $this->taxDisplay->isTaxLineHidden();
+        return $this->taxDisplay->isTaxLineHidden($this->orderStoreId());
     }
 
     /**
@@ -68,7 +76,18 @@ class ReturnSummary extends Template
      */
     public function isVatLineHidden(): bool
     {
-        return $this->taxDisplay->isTaxFoldedIntoTotal();
+        return $this->taxDisplay->isTaxFoldedIntoTotal($this->orderStoreId());
+    }
+
+    /**
+     * Store of the order the summary is for; null reads the current store.
+     *
+     * @return ?int
+     */
+    private function orderStoreId(): ?int
+    {
+        $order = $this->getOrder();
+        return $order !== null ? (int) $order->getStoreId() : null;
     }
 
     /**
@@ -107,7 +126,10 @@ class ReturnSummary extends Template
      */
     private function shippingPaidGross(OrderInterface $order): float
     {
-        $shipping = $this->shippingAmounts->resolveRefundable($order);
+        $shipping = $this->shippingAmounts->resolveRefundable(
+            $order,
+            $this->refundCalculator->takesEverythingLeft($order, $this->formContext->wholeOrderSelection($order)),
+        );
         return round($shipping->net() + $shipping->taxTotal(), 4, PHP_ROUND_HALF_EVEN);
     }
 
@@ -136,9 +158,7 @@ class ReturnSummary extends Template
      */
     public function getRefundPolicyText(): string
     {
-        return (string) __(
-            'We refund you no later than 14 days after we received your withdrawal. We may wait until we have the items back or you have shown that you sent them, whichever comes first. The refund goes to your original payment method.'
-        );
+        return $this->formContext->refundPolicyText();
     }
 
     /**

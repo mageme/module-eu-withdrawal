@@ -33,6 +33,7 @@ class Collection extends SearchResult
                 [
                     'order_increment_id' => 'so.increment_id',
                     'order_total'        => 'so.grand_total',
+                    'order_currency_code' => 'so.order_currency_code',
                 ]
             )
             ->columns([

@@ -9,11 +9,11 @@ namespace MageMe\EUWithdrawal\Model\Security;
 
 use MageMe\EUWithdrawal\Exception\ItemCapacityExceededException;
 use MageMe\EUWithdrawal\Exception\NoEligibleItemsException;
+use MageMe\EUWithdrawal\Exception\TooManyAttemptsException;
 use MageMe\EUWithdrawal\Model\Config;
 use MageMe\EUWithdrawal\Model\Mail\WithdrawalNotificationSender;
 use MageMe\EUWithdrawal\Model\Request\CreateRequestInput;
 use MageMe\EUWithdrawal\Model\Request\CreateRequestResult;
-use MageMe\EUWithdrawal\Model\Session as WithdrawalSession;
 use Magento\Framework\Event\ManagerInterface as EventManager;
 use Psr\Log\LoggerInterface;
 
@@ -27,7 +27,6 @@ class AntiEnumeration
      * @param EventManager $eventManager
      * @param Config $config
      * @param WithdrawalNotificationSender $notificationSender
-     * @param WithdrawalSession $withdrawalSession
      */
     public function __construct(
         private readonly RateLimiter $rateLimiter,
@@ -35,59 +34,48 @@ class AntiEnumeration
         private readonly EventManager $eventManager,
         private readonly Config $config,
         private readonly WithdrawalNotificationSender $notificationSender,
-        private readonly WithdrawalSession $withdrawalSession,
     ) {
     }
 
     /**
-     * Legacy form-post entry point: runs the shared create pipeline and maps
-     * its outcome to a uniform redirect response.
-     *
-     * @param callable(CreateRequestInput): CreateRequestResult $action
-     */
-    public function handle(CreateRequestInput $input, callable $action): UniformResponse
-    {
-        try {
-            $result = $this->process($input, $action);
-        } catch (ItemCapacityExceededException | NoEligibleItemsException $e) {
-            // Real, user-actionable domain failures — let the controller map each to
-            // its own message instead of masking it as a uniform "check your email".
-            // They fire only after the order and identity are verified (the creator
-            // returns a silent failure for any mismatch), so surfacing them leaks
-            // nothing to a non-owner.
-            throw $e;
-        } catch (\Throwable $e) {
-            $this->logger->warning(
-                'EUWithdrawal submit threw: ' . $e->getMessage(),
-                ['ip_hash' => $this->hashIp($input->ip ?? '')],
-            );
-            $this->audit($this->hashIp($input->ip ?? ''), 'error');
-            return UniformResponse::uniform();
-        }
-
-        if ($result === null || !$result->isSuccess()) {
-            return UniformResponse::uniform();
-        }
-
-        return UniformResponse::redirect('withdraw-contract/withdraw/success', []);
-    }
-
-    /**
-     * Shared enumeration-safe create pipeline for both the form-post and the
-     * SPA/JSON controllers. Enforces the rate-limit gate, audits the outcome,
-     * and on success sends the submission notification and records the session
-     * marker. Returns the create result, or null when the request was throttled
-     * before the action ran; domain exceptions from $action propagate so the
-     * caller can map them to its own response.
+     * Shared enumeration-safe create pipeline for every submission channel.
+     * Enforces the rate-limit gate, audits the outcome, and on success sends
+     * the submission notification. It keeps no session state: the storefront
+     * controllers record the success-page marker themselves. Returns the
+     * create result; a throttled request throws
+     * TooManyAttemptsException before the action runs, and domain exceptions
+     * from $action propagate so the caller can map them to its own response.
+     * Any other failure is logged and audited as `error` before it propagates.
      *
      * @param CreateRequestInput $input
      * @param callable(CreateRequestInput): CreateRequestResult $action
-     * @return ?CreateRequestResult
+     * @return CreateRequestResult
+     * @throws TooManyAttemptsException
+     * @throws \Throwable
      */
-    public function process(CreateRequestInput $input, callable $action): ?CreateRequestResult
+    public function process(CreateRequestInput $input, callable $action): CreateRequestResult
     {
         $ipHash = $this->hashIp($input->ip ?? '');
+        try {
+            return $this->run($input, $action, $ipHash);
+        } catch (ItemCapacityExceededException | NoEligibleItemsException | TooManyAttemptsException $e) {
+            // User-actionable refusals the caller maps to its own message. The domain
+            // failures fire only after the order and identity are verified, and the limit
+            // refusal does not depend on any order, so neither tells a non-owner anything.
+            throw $e;
+        } catch (\Throwable $e) {
+            $this->logger->warning('EUWithdrawal submit threw: ' . $e->getMessage(), ['ip_hash' => $ipHash]);
+            $this->audit($ipHash, 'error');
+            throw $e;
+        }
+    }
 
+    /**
+     * @param callable(CreateRequestInput): CreateRequestResult $action
+     * @throws TooManyAttemptsException
+     */
+    private function run(CreateRequestInput $input, callable $action, string $ipHash): CreateRequestResult
+    {
         if (!$this->rateLimiter->allow($ipHash)) {
             $this->audit($ipHash, 'rate_limited');
             $this->eventManager->dispatch(
@@ -99,16 +87,16 @@ class AntiEnumeration
                     'window_seconds' => $this->rateLimiter->getWindowSeconds(),
                 ],
             );
-            return null;
+            throw new TooManyAttemptsException();
         }
 
         $result = $action($input);
 
-        $this->audit($ipHash, $result->isSuccess() ? 'accepted' : 'silent_failure');
-
         if ($result->isSuccess()) {
+            $this->auditFiled($ipHash, (int) $result->getRequestId());
             $this->notify($input, $result);
-            $this->withdrawalSession->setLastWithdrawalRequestId((int) $result->getRequestId());
+        } else {
+            $this->audit($ipHash, 'silent_failure');
         }
 
         return $result;
@@ -116,7 +104,9 @@ class AntiEnumeration
 
     /**
      * Send the submission-confirmation notification (and its merchant BCC) for
-     * a successfully created request.
+     * a successfully created request, in the request's locale (the one of the
+     * order's store view, as on the receipt), not the storefront's. The request is
+     * already stored, so a failure is logged with its id and never reaches the caller.
      *
      * @param CreateRequestInput $input
      * @param CreateRequestResult $result
@@ -124,14 +114,25 @@ class AntiEnumeration
      */
     private function notify(CreateRequestInput $input, CreateRequestResult $result): void
     {
-        $this->notificationSender->send(
-            toEmail: $input->customerEmail,
-            consumerName: $input->customerName,
-            orderIncrementId: $input->orderIncrementId,
-            withdrawalIncrementId: sprintf('%09d', (int) $result->getRequestId()),
-            locale: $this->normaliseLocale($input->locale),
-            storeId: (int) $result->getStoreId(),
-        );
+        try {
+            $this->notificationSender->send(
+                toEmail: $input->customerEmail,
+                consumerName: $input->customerName,
+                orderIncrementId: $input->orderIncrementId,
+                withdrawalIncrementId: sprintf('%09d', (int) $result->getRequestId()),
+                locale: $this->normaliseLocale((string) $result->getLocale()),
+                storeId: (int) $result->getStoreId(),
+            );
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                sprintf(
+                    'EUWithdrawal: the submission notification failed after request %d was filed: %s',
+                    (int) $result->getRequestId(),
+                    $e->getMessage(),
+                ),
+                ['exception' => $e],
+            );
+        }
     }
 
     /**
@@ -156,6 +157,29 @@ class AntiEnumeration
     private function hashIp(string $ip): string
     {
         return hash('sha256', $ip . '|' . $this->config->getIpHashSalt());
+    }
+
+    /**
+     * The request is already committed: a failing listener is logged with the request ID and the request stays filed.
+     *
+     * @param string $ipHash
+     * @param int $requestId
+     * @return void
+     */
+    private function auditFiled(string $ipHash, int $requestId): void
+    {
+        try {
+            $this->audit($ipHash, 'accepted');
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                sprintf(
+                    'EUWithdrawal: mageme_eu_withdrawal_submit_attempt failed after request %d was filed: %s',
+                    $requestId,
+                    $e->getMessage(),
+                ),
+                ['exception' => $e],
+            );
+        }
     }
 
     /**

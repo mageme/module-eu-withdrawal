@@ -23,15 +23,21 @@ use Magento\Sales\Api\Data\OrderInterface;
 class CustomerIdentity
 {
     /**
+     * Signed-in customer, or null. Never 0: guest orders store no customer id, which reads as 0.
+     */
+    public readonly ?int $customerId;
+
+    /**
      * Constructor.
      *
-     * @param ?int $customerId
+     * @param ?int $customerId A value of 0 or below (a guest user context) means no customer.
      * @param ?int $boundOrderEntityId
      */
     public function __construct(
-        public readonly ?int $customerId,
+        ?int $customerId,
         public readonly ?int $boundOrderEntityId,
     ) {
+        $this->customerId = $customerId !== null && $customerId > 0 ? $customerId : null;
     }
 
     /**

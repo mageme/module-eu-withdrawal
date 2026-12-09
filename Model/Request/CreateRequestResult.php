@@ -20,6 +20,8 @@ class CreateRequestResult
         private readonly array $itemIds,
         private readonly ?RefundBreakdownInterface $breakdown,
         private readonly ?int $storeId = null,
+        private readonly ?int $orderEntityId = null,
+        private readonly ?string $locale = null,
     ) {
     }
 
@@ -31,8 +33,10 @@ class CreateRequestResult
         array $itemIds,
         RefundBreakdownInterface $breakdown,
         int $storeId,
+        ?int $orderEntityId = null,
+        ?string $locale = null,
     ): self {
-        return new self(true, $requestId, $itemIds, $breakdown, $storeId);
+        return new self(true, $requestId, $itemIds, $breakdown, $storeId, $orderEntityId, $locale);
     }
 
     /**
@@ -87,5 +91,25 @@ class CreateRequestResult
     public function getStoreId(): ?int
     {
         return $this->storeId;
+    }
+
+    /**
+     * Entity id of the order the request was created for.
+     *
+     * @return ?int
+     */
+    public function getOrderEntityId(): ?int
+    {
+        return $this->orderEntityId;
+    }
+
+    /**
+     * Locale stored on the request: the one of the order's store view.
+     *
+     * @return ?string
+     */
+    public function getLocale(): ?string
+    {
+        return $this->locale;
     }
 }

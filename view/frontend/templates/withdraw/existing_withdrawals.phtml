@@ -17,7 +17,7 @@ $magicToken = $block->getMagicToken();
          data-role="mm-eu-w-existing">
     <header class="mm-eu-w-section-header">
         <h2 id="mm-eu-w-existing-title" class="mm-eu-w-section-title">
-            <?= $escaper->escapeHtml(__('Existing withdrawals for this order')) ?>
+            <?= $escaper->escapeHtml(__('Existing Withdrawals for This Order')) ?>
         </h2>
         <p class="mm-eu-w-section-hint">
             <?= $escaper->escapeHtml(__('You can cancel a withdrawal here until it is approved.')) ?>
@@ -58,7 +58,7 @@ $magicToken = $block->getMagicToken();
                                 class="action secondary"
                                 data-role="reveal-cancel"
                                 data-request-id="<?= (int) $req->requestId ?>">
-                            <?= $escaper->escapeHtml(__('Cancel this withdrawal')) ?>
+                            <?= $escaper->escapeHtml(__('Cancel This Withdrawal')) ?>
                         </button>
                         <form method="post"
                               action="<?= $escaper->escapeUrl($actionUrl) ?>"
@@ -75,10 +75,10 @@ $magicToken = $block->getMagicToken();
                             </p>
                             <div class="actions-toolbar">
                                 <button type="submit" class="action primary">
-                                    <?= $escaper->escapeHtml(__('Yes, cancel')) ?>
+                                    <?= $escaper->escapeHtml(__('Yes, Cancel')) ?>
                                 </button>
                                 <button type="button" class="action secondary" data-role="abort-cancel">
-                                    <?= $escaper->escapeHtml(__('Keep it')) ?>
+                                    <?= $escaper->escapeHtml(__('Keep It')) ?>
                                 </button>
                             </div>
                         </form>

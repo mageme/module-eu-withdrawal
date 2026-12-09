@@ -9,6 +9,7 @@ namespace MageMe\EUWithdrawal\Cron;
 
 use MageMe\EUWithdrawal\Api\Data\RequestInterface;
 use MageMe\EUWithdrawal\Model\Mail\EmailConfig;
+use MageMe\EUWithdrawal\Model\Mail\MailScope;
 use MageMe\EUWithdrawal\Model\Reimbursement\DeadlineCalculator;
 use Magento\Framework\App\Area;
 use Magento\Framework\App\ResourceConnection;
@@ -26,7 +27,7 @@ use Psr\Log\LoggerInterface;
  * then stamps reimbursement_last_alerted_at so a second same-day run sends
  * nothing. The deadline is derived from created_at in SQL (never stored), the
  * same way the grid's due-state column derives it; terminality is read from
- * status.
+ * status. Each digest is sent with the default-scope email settings.
  *
  * The digest has its own admin-notification switch, template and recipients
  * (Stores → Configuration → EU Withdrawal → Admin Notifications → Reimbursement
@@ -57,6 +58,7 @@ class ReimbursementDeadlineDigest
         private readonly TransportBuilder $transportBuilder,
         private readonly Escaper $escaper,
         private readonly LoggerInterface $logger,
+        private readonly MailScope $mailScope,
     ) {
     }
 
@@ -152,22 +154,34 @@ class ReimbursementDeadlineDigest
             $vars = ['overdue_count' => count($rows), 'overdue_rows_html' => $rowsHtml];
 
             foreach ($recipients as $address) {
-                $this->transportBuilder
-                    ->setTemplateIdentifier($template)
-                    ->setTemplateOptions(['area' => Area::AREA_ADMINHTML, 'store' => Store::DEFAULT_STORE_ID])
-                    ->setTemplateVars($vars)
-                    ->setFromByScope('general', Store::DEFAULT_STORE_ID)
-                    ->addTo($address);
-                $this->transportBuilder->getTransport()->sendMessage();
-                $sent = true;
+                try {
+                    $this->transportBuilder
+                        ->setTemplateIdentifier($template)
+                        ->setTemplateOptions(['area' => Area::AREA_ADMINHTML, 'store' => Store::DEFAULT_STORE_ID])
+                        ->setTemplateVars($vars)
+                        ->setFromByScope('general', Store::DEFAULT_STORE_ID)
+                        ->addTo($address);
+                    $this->mailScope->sendBuilt(Store::DEFAULT_STORE_ID, $this->transportBuilder->getTransport());
+                    $sent = true;
+                } catch (\Throwable $e) {
+                    $this->logFailure($storeId, $address . ': ' . $e->getMessage());
+                }
             }
         } catch (\Throwable $e) {
-            $this->logger->warning(
-                'ReimbursementDeadlineDigest send failed for store ' . $storeId . ': ' . $e->getMessage(),
-            );
+            $this->logFailure($storeId, $e->getMessage());
         }
 
         return $sent;
+    }
+
+    /**
+     * @param int $storeId
+     * @param string $message
+     * @return void
+     */
+    private function logFailure(int $storeId, string $message): void
+    {
+        $this->logger->warning('ReimbursementDeadlineDigest send failed for store ' . $storeId . ': ' . $message);
     }
 
     /**

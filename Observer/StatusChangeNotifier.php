@@ -49,9 +49,6 @@ class StatusChangeNotifier implements ObserverInterface
      */
     public function execute(Observer $observer): void
     {
-        if (!$this->moduleConfig->isEnabled()) {
-            return;
-        }
         try {
             $data = $observer->getEvent()->getData();
             $requestId = (int) ($data['request_id'] ?? 0);
@@ -59,6 +56,9 @@ class StatusChangeNotifier implements ObserverInterface
                 return;
             }
             $request = $this->repository->get($requestId);
+            if (!$this->moduleConfig->isEnabled((int) $request->getStoreId())) {
+                return;
+            }
             $this->sender->sendForTransition(
                 $request,
                 (string) ($data['from'] ?? ''),

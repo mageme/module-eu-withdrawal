@@ -7,7 +7,10 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Model\Mail;
 
+use MageMe\EUWithdrawal\Api\Email\WithdrawalLinkDetailResolverInterface;
 use MageMe\EUWithdrawal\Api\Email\WithdrawalLinkResolverInterface;
+use MageMe\EUWithdrawal\Model\Email\WithdrawalLink;
+use MageMe\EUWithdrawal\Model\Frontend\HeadlessUrlBuilder;
 
 /**
  * Resolves the "view" CTA URL placed in lifecycle emails (submitted / approved).
@@ -16,7 +19,8 @@ use MageMe\EUWithdrawal\Api\Email\WithdrawalLinkResolverInterface;
  * the order-view and account pages both bounce them to a login they cannot pass;
  * they are instead routed to the withdrawal entry point — the lookup form by
  * default, or the one-click magic link when the Pro `MageMe_EUWithdrawalMagicLink`
- * add-on rebinds `WithdrawalLinkResolverInterface`.
+ * add-on rebinds `WithdrawalLinkResolverInterface`. A headless Order View URL set for
+ * the store view replaces the account holder's order page.
  */
 class CustomerViewUrlResolver
 {
@@ -24,16 +28,18 @@ class CustomerViewUrlResolver
      * Constructor.
      *
      * @param WithdrawalLinkResolverInterface $withdrawalLinkResolver
+     * @param HeadlessUrlBuilder $headlessUrl
      */
     public function __construct(
         private readonly WithdrawalLinkResolverInterface $withdrawalLinkResolver,
+        private readonly HeadlessUrlBuilder $headlessUrl,
     ) {
     }
 
     /**
      * @param int $orderEntityId Order this email relates to (0 when unknown)
      * @param ?int $customerId Account id on the request; null/0 means a guest order
-     * @param ?int $storeId Order store id (for the withdrawal-link resolver)
+     * @param ?int $storeId Order store id; null reads the headless setting at default scope
      * @param string $baseUrl Store base URL
      */
     public function resolveForCustomer(
@@ -42,14 +48,45 @@ class CustomerViewUrlResolver
         ?int $storeId,
         string $baseUrl,
     ): string {
+        return $this->resolveLinkForCustomer($orderEntityId, $customerId, $storeId, $baseUrl)->url;
+    }
+
+    /**
+     * The view link together with whether it lands the customer on their own order or request.
+     *
+     * An account holder always gets a personal page. A guest's link is personal when the
+     * withdrawal-link resolver says it carries a one-click token; a resolver that cannot say so
+     * is judged by the `?t=TOKEN` query its contract documents.
+     *
+     * @param int $orderEntityId Order this email relates to (0 when unknown)
+     * @param ?int $customerId Account id on the request; null/0 means a guest order
+     * @param ?int $storeId Order store id; null reads the headless setting at default scope
+     * @param string $baseUrl Store base URL
+     * @return WithdrawalLink
+     */
+    public function resolveLinkForCustomer(
+        int $orderEntityId,
+        ?int $customerId,
+        ?int $storeId,
+        string $baseUrl,
+    ): WithdrawalLink {
         $base = rtrim($baseUrl, '/');
+        $isAccountHolder = ($customerId ?? 0) > 0;
         if ($orderEntityId <= 0) {
-            return $base . '/customer/account/';
+            return new WithdrawalLink($base . '/customer/account/', $isAccountHolder);
         }
-        if (($customerId ?? 0) <= 0) {
-            return $this->withdrawalLinkResolver->resolveForOrder($orderEntityId, $storeId);
+        if (!$isAccountHolder) {
+            if ($this->withdrawalLinkResolver instanceof WithdrawalLinkDetailResolverInterface) {
+                return $this->withdrawalLinkResolver->resolveLinkForOrder($orderEntityId, $storeId);
+            }
+            $url = $this->withdrawalLinkResolver->resolveForOrder($orderEntityId, $storeId);
+            return new WithdrawalLink($url, $this->isPersonalView($url, $customerId));
         }
-        return $base . '/sales/order/view/order_id/' . $orderEntityId . '/';
+        return new WithdrawalLink(
+            $this->headlessUrl->orderViewForOrder((int) $storeId, $orderEntityId)
+                ?? $base . '/sales/order/view/order_id/' . $orderEntityId . '/',
+            true,
+        );
     }
 
     /**

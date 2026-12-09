@@ -7,7 +7,6 @@ declare(strict_types=1);
 
 namespace MageMe\EUWithdrawal\Block\Withdraw;
 
-use MageMe\EUWithdrawal\Api\Data\RequestInterface as WithdrawalRequestInterface;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Exception\InputException;
@@ -20,13 +19,15 @@ use MageMe\EUWithdrawal\Model\Order\ShipmentExistenceChecker;
 use MageMe\EUWithdrawal\Api\Token\MagicLinkServiceInterface;
 use MageMe\EUWithdrawal\Model\Refund\RefundCalculator;
 use MageMe\EUWithdrawal\Model\Refund\ShippingAmountResolver;
-use MageMe\EUWithdrawal\Model\Frontend\OrderEligibilityResolver;
-use MageMe\EUWithdrawal\Model\Frontend\PeriodDaysConfigReader;
+use MageMe\EUWithdrawal\Model\Frontend\FormContext\WithdrawalFormContextProvider;
 use MageMe\EUWithdrawal\Model\Frontend\TaxDisplayConfig;
 use MageMe\EUWithdrawal\Model\Request\StatementIdentityResolver;
 
 class Form extends Template
 {
+    private ?OrderInterface $orderForChildren = null;
+    private bool $orderForChildrenResolved = false;
+
     /**
      * Constructor.
      *
@@ -37,11 +38,10 @@ class Form extends Template
      * @param OrderRepositoryInterface $orderRepository
      * @param ShipmentExistenceChecker $shipmentChecker
      * @param RefundCalculator $refundCalculator
-     * @param OrderEligibilityResolver $eligibilityResolver
      * @param TaxDisplayConfig $taxDisplay
-     * @param PeriodDaysConfigReader $periodDays
      * @param ShippingAmountResolver $shippingAmounts
      * @param StatementIdentityResolver $statementIdentity
+     * @param WithdrawalFormContextProvider $formContext
      * @param array $data
      */
     public function __construct(
@@ -52,11 +52,10 @@ class Form extends Template
         private readonly OrderRepositoryInterface $orderRepository,
         private readonly ShipmentExistenceChecker $shipmentChecker,
         private readonly RefundCalculator $refundCalculator,
-        private readonly OrderEligibilityResolver $eligibilityResolver,
         private readonly TaxDisplayConfig $taxDisplay,
-        private readonly PeriodDaysConfigReader $periodDays,
         private readonly ShippingAmountResolver $shippingAmounts,
         private readonly StatementIdentityResolver $statementIdentity,
+        private readonly WithdrawalFormContextProvider $formContext,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -69,7 +68,7 @@ class Form extends Template
      */
     public function getWithdrawalPeriodDays(): int
     {
-        return $this->periodDays->getDays();
+        return $this->formContext->periodDays($this->orderStoreId());
     }
 
     /**
@@ -81,7 +80,7 @@ class Form extends Template
      */
     public function isInclTaxDisplay(): bool
     {
-        return $this->taxDisplay->showsGrossFigures();
+        return $this->taxDisplay->showsGrossFigures($this->orderStoreId());
     }
 
     /**
@@ -95,7 +94,7 @@ class Form extends Template
      */
     public function isTaxLineHidden(): bool
     {
-        return $this->taxDisplay->isTaxLineHidden();
+        return $this->taxDisplay->isTaxLineHidden($this->orderStoreId());
     }
 
     /**
@@ -107,7 +106,7 @@ class Form extends Template
      */
     public function isVatLineHidden(): bool
     {
-        return $this->taxDisplay->isTaxFoldedIntoTotal();
+        return $this->taxDisplay->isTaxFoldedIntoTotal($this->orderStoreId());
     }
 
     /**
@@ -134,7 +133,10 @@ class Form extends Template
      */
     public function getShippingRefundable(OrderInterface $order): array
     {
-        $shipping = $this->shippingAmounts->resolveRefundable($order);
+        $shipping = $this->shippingAmounts->resolveRefundable(
+            $order,
+            $this->refundCalculator->takesEverythingLeft($order, $this->formContext->wholeOrderSelection($order)),
+        );
         return ['net' => $shipping->net(), 'tax' => $shipping->taxTotal()];
     }
 
@@ -187,31 +189,7 @@ class Form extends Template
         if (!$existing instanceof ExistingWithdrawals) {
             return [];
         }
-        // Only in-flight (submitted) requests surface here — "approved" is
-        // final, never show a cancel strip for it.
-        $openStatuses = [
-            WithdrawalRequestInterface::STATUS_PENDING,
-        ];
-        $map = [];
-        foreach ($existing->getRequests() as $req) {
-            if (!in_array($req->status, $openStatuses, true)) {
-                continue;
-            }
-            foreach ($req->items as $item) {
-                $oid = (int) ($item['order_item_id'] ?? 0);
-                if ($oid <= 0) {
-                    continue;
-                }
-                $map[$oid][] = [
-                    'requestId' => $req->requestId,
-                    'incrementId' => $req->incrementId,
-                    'status' => $req->status,
-                    'cancellable' => $req->cancellable,
-                    'qty' => (int) ($item['qty'] ?? 0),
-                ];
-            }
-        }
-        return $map;
+        return $this->formContext->pendingRequestsByItem($existing->getRequests());
     }
 
     /**
@@ -234,11 +212,7 @@ class Form extends Template
      */
     public function getReturnShippingNotice(): string
     {
-        $raw = trim((string) $this->_scopeConfig->getValue(
-            'mageme_eu_withdrawal/frontend/review/shipping_info_text',
-            \Magento\Store\Model\ScopeInterface::SCOPE_STORE,
-        ));
-        return $raw === '' ? '' : (string) __($raw);
+        return $this->formContext->returnShippingNotice($this->orderStoreId());
     }
 
     /**
@@ -248,17 +222,7 @@ class Form extends Template
      */
     public function getReturnPolicyUrl(): string
     {
-        $raw = trim((string) $this->_scopeConfig->getValue(
-            'mageme_eu_withdrawal/frontend/review/return_policy_url',
-            \Magento\Store\Model\ScopeInterface::SCOPE_STORE,
-        ));
-        if ($raw === '') {
-            return '';
-        }
-        if (preg_match('#^https?://#i', $raw) === 1) {
-            return $raw;
-        }
-        return $this->getUrl(ltrim($raw, '/'));
+        return $this->formContext->returnPolicyUrl($this->orderStoreId());
     }
 
     /**
@@ -353,7 +317,7 @@ class Form extends Template
         if ($order === null) {
             return null;
         }
-        return $this->eligibilityResolver->orderLevelDenyReason((int) $order->getEntityId());
+        return $this->formContext->blockingReason($order);
     }
 
     /**
@@ -398,11 +362,36 @@ class Form extends Template
     }
 
     /**
-     * Resolve order for children.
+     * Store of the order the page is for; null reads the current store.
+     *
+     * @return ?int
+     */
+    private function orderStoreId(): ?int
+    {
+        $order = $this->resolveOrderForChildren();
+        return $order !== null ? (int) $order->getStoreId() : null;
+    }
+
+    /**
+     * Resolve order for children, once per block.
      *
      * @return ?OrderInterface
      */
     private function resolveOrderForChildren(): ?OrderInterface
+    {
+        if (!$this->orderForChildrenResolved) {
+            $this->orderForChildren = $this->doResolveOrderForChildren();
+            $this->orderForChildrenResolved = true;
+        }
+        return $this->orderForChildren;
+    }
+
+    /**
+     * Do resolve order for children.
+     *
+     * @return ?OrderInterface
+     */
+    private function doResolveOrderForChildren(): ?OrderInterface
     {
         $order = $this->resolveOrderFromQuery();
         if ($order !== null) {

@@ -65,7 +65,7 @@ class Cancel extends Action implements HttpPostActionInterface
                 RequestInterface::STATUS_CANCELLED,
                 $context,
             );
-            $this->messageManager->addSuccessMessage((string) __('Request #%1 cancelled.', $id));
+            $this->messageManager->addSuccessMessage((string) __('Request #%1 cancelled.', ($request->getIncrementId() ?: (string) $id)));
         } catch (NoSuchEntityException) {
             $this->messageManager->addErrorMessage((string) __('Request #%1 not found.', $id));
         } catch (InvalidTransitionException $e) {

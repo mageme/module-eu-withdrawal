@@ -5,11 +5,21 @@
     <preference for="MageMe\EUWithdrawal\Api\Data\EligibilityRequestInterface"
                 type="MageMe\EUWithdrawal\Model\EligibilityRequest"/>
 
+    <preference for="MageMe\EUWithdrawal\Api\PerformanceReportInterface"
+                type="MageMe\EUWithdrawal\Model\Waiver\IntegrationPerformanceReport"/>
     <preference for="MageMe\EUWithdrawal\Api\Seal\SealKindResolverInterface"
                 type="MageMe\EUWithdrawal\Model\Seal\SealKindResolver"/>
 
     <preference for="MageMe\EUWithdrawal\Model\Waiver\WaiverTextLoaderInterface"
                 type="MageMe\EUWithdrawal\Model\Waiver\XmlWaiverTextLoader"/>
+
+    <!-- The submission service also runs in the stateless shopper REST API: the session starts only when
+         the storefront's session-based resolve() actually reads it. -->
+    <type name="MageMe\EUWithdrawal\Model\Request\StatementIdentityResolver">
+        <arguments>
+            <argument name="customerSession" xsi:type="object">Magento\Customer\Model\Session\Proxy</argument>
+        </arguments>
+    </type>
 
     <!-- Default: in-memory resolver, no DB persistence. The Pro
          MageMe_EUWithdrawalAnnexI add-on overrides this to DBSnapshotResolver
@@ -103,6 +113,11 @@
          upgraded URL when Pro is installed. -->
     <preference for="MageMe\EUWithdrawal\Api\Email\WithdrawalLinkResolverInterface"
                 type="MageMe\EUWithdrawal\Model\Email\LookupWithdrawalLinkResolver"/>
+
+    <!-- Default: the guest order lookup needs no email confirmation. The Magic Link
+         add-on overrides this preference to mail a confirmation link instead. -->
+    <preference for="MageMe\EUWithdrawal\Api\Lookup\GuestLookupConfirmationInterface"
+                type="MageMe\EUWithdrawal\Model\Lookup\NoGuestLookupConfirmation"/>
 
     <preference for="MageMe\EUWithdrawal\Api\RequestRepositoryInterface"
                 type="MageMe\EUWithdrawal\Model\Request\RequestRepository"/>

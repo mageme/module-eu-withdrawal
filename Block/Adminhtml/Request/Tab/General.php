@@ -12,6 +12,7 @@ use MageMe\EUWithdrawal\Api\Data\RequestInterface;
 use MageMe\EUWithdrawal\Api\ItemRepositoryInterface;
 use MageMe\EUWithdrawal\Model\Adminhtml\PostApprovalActionPolicy;
 use MageMe\EUWithdrawal\Model\Frontend\ReasonsConfigReader;
+use MageMe\EUWithdrawal\Model\Receipt\ReceiptAutoSendWindow;
 use MageMe\EUWithdrawal\Model\Reimbursement\DueStateResolver;
 use Magento\Backend\Block\Template;
 use Magento\Backend\Block\Template\Context;
@@ -24,6 +25,7 @@ use MageMe\EUWithdrawal\Model\Item\ItemAmountResolver;
 use MageMe\EUWithdrawal\Controller\Adminhtml\Request\StartCreditMemo;
 use MageMe\EUWithdrawal\Controller\Adminhtml\Request\ToggleReimbursementPaid;
 use MageMe\EUWithdrawal\Model\Refund\InterruptedAutoMemo;
+use MageMe\EUWithdrawal\Model\Waiver\IntegrationPerformanceReport;
 use MageMe\EUWithdrawal\Model\ResourceModel\Request as RequestResource;
 use Magento\Sales\Api\CreditmemoRepositoryInterface;
 use Magento\Sales\Api\Data\OrderInterface;
@@ -53,6 +55,8 @@ class General extends Template implements TabInterface
      * @param CreditmemoRepositoryInterface $creditmemoRepository
      * @param BundleContentsViewAssembler $bundleContentsView
      * @param InterruptedAutoMemo $interruptedAutoMemo
+     * @param PostApprovalActionPolicy $actionPolicy
+     * @param IntegrationPerformanceReport $performanceReport
      * @param array $data
      */
     public function __construct(
@@ -68,6 +72,7 @@ class General extends Template implements TabInterface
         private readonly BundleContentsViewAssembler $bundleContentsView,
         private readonly InterruptedAutoMemo $interruptedAutoMemo,
         private readonly PostApprovalActionPolicy $actionPolicy,
+        private readonly IntegrationPerformanceReport $performanceReport,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -375,6 +380,17 @@ class General extends Template implements TabInterface
     }
 
     /**
+     * Whether the receipt was never sent and is past the window of automatic sending (it goes out only by Resend Receipt).
+     *
+     * @return bool
+     */
+    public function isReceiptLeftUnsent(): bool
+    {
+        $request = $this->getRequestEntity();
+        return $request !== null && ReceiptAutoSendWindow::isLeftUnsent($request, time());
+    }
+
+    /**
      * Get order.
      *
      * @return ?OrderInterface
@@ -419,6 +435,24 @@ class General extends Template implements TabInterface
             return $this->items = [];
         }
         return $this->items = $this->itemRepository->getByRequest((int) $request->getRequestId());
+    }
+
+    /**
+     * Names of requested digital items whose start of performance the store's
+     * integration has not reported: the waiver can't exclude them yet.
+     *
+     * @return string[]
+     */
+    public function getItemsAwaitingPerformanceReport(): array
+    {
+        $names = [];
+        foreach ($this->getItems() as $item) {
+            $orderItem = $this->getOrderItem($item->getOrderItemId());
+            if ($orderItem !== null && $this->performanceReport->isAwaitingReport($orderItem)) {
+                $names[] = (string) $orderItem->getName();
+            }
+        }
+        return $names;
     }
 
     /**
