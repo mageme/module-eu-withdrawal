@@ -124,8 +124,8 @@ class WaiverEmailRenderer
 
         $waiver = $dto->toArray();
         $waiver['items_html'] = $this->buildItemsHtml($dto, $storeId);
-        $waiver['consent_at_formatted'] = $this->emailData->formatDateTimeUtc($dto->consentAt);
-        $waiver['ack_at_formatted'] = $this->emailData->formatDateTimeUtc($dto->ackAt);
+        $waiver['consent_at_formatted'] = $this->emailData->formatDateTime($dto->consentAt, $storeId);
+        $waiver['ack_at_formatted'] = $this->emailData->formatDateTime($dto->ackAt, $storeId);
         // Reference shows e.g. "WV-7-1730131989" — order id + epoch from consent_at
         $waiver['ip'] = $waiver['ip'] ?? '—';
         $waiver['text_hash_short'] = $this->shortHash($dto);

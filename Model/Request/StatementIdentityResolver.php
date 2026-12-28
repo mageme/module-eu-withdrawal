@@ -14,7 +14,7 @@ use Magento\Sales\Api\Data\OrderInterface;
 
 /**
  * The name and receipt address a withdrawal statement is filed under (§ 356a(2) BGB, Art. 11a(2)):
- * the account of a logged-in customer, otherwise the verified order. The review step shows exactly
+ * the account of a logged-in customer for the account's orders, otherwise the verified order. The review step shows exactly
  * what the finalize controller stores. A caller that knows the filer explicitly — a customer id or a
  * verified order — uses forCustomer() / forOrder(), which do not read the session.
  */
@@ -31,7 +31,8 @@ class StatementIdentityResolver
      */
     public function resolve(?OrderInterface $order): array
     {
-        if ($this->customerSession->isLoggedIn()) {
+        $isGuestOrder = $order !== null && (int) $order->getCustomerId() === 0;
+        if ($this->customerSession->isLoggedIn() && !$isGuestOrder) {
             $customer = $this->customerSession->getCustomer();
             return [
                 'name' => trim(($customer->getFirstname() ?? '') . ' ' . ($customer->getLastname() ?? '')),

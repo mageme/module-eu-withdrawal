@@ -1,0 +1,19 @@
+<?php
+/**
+ * Copyright © MageMe. All rights reserved.
+ * See LICENSE for license terms, or https://mageme.com/license.
+ */
+/** @var \MageMe\EUWithdrawal\Block\Withdraw\FindOrderForm $block */
+/** @var \Magento\Framework\Escaper $escaper */
+$isOpen = $block->getData('expanded') || $block->isLookupFailed() || $block->isLookupThrottled();
+$block->setData('fragment', '#mm-eu-w-find-guest-order');
+?>
+<details id="mm-eu-w-find-guest-order" class="mm-eu-w-find-guest-order"<?= $isOpen ? ' open' : '' ?>>
+    <summary>
+        <?= $escaper->escapeHtml(__('Placed an order as a guest?')) ?>
+        <span class="mm-eu-w-find-guest-order-link"><?= $escaper->escapeHtml(__('Find it by order number')) ?></span>
+    </summary>
+    <div class="mm-eu-w-find-guest-order-form">
+        <?= /* @noEscape */ $block->fetchView($block->getTemplateFile('MageMe_EUWithdrawal::withdraw/find_order_form.phtml')) ?>
+    </div>
+</details>

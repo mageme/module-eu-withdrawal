@@ -346,6 +346,30 @@
 }
 
 // ---- Order meta bar (tinted box with package/truck/receipt icons) ----
+// ---- Order lookup under the signed-in customer's order list ----
+.mm-eu-w-find-guest-order {
+    border-top: 1px solid @mm-eu-w-border;
+    padding-top: 20px;
+
+    > summary {
+        color: @mm-eu-w-text-muted;
+        cursor: pointer;
+        font-size: 15px;
+        list-style: none;
+        text-align: center;
+
+        &::-webkit-details-marker { display: none; }
+    }
+
+    &:not([open]) .mm-eu-w-find-guest-order-link { color: @mm-eu-w-primary; }
+    &:not([open]) > summary:hover .mm-eu-w-find-guest-order-link { text-decoration: underline; }
+}
+.mm-eu-w-load-more + .mm-eu-w-find-guest-order { margin-top: 24px; }
+.mm-eu-w-find-guest-order-form {
+    margin: 20px auto 0;
+    max-width: 504px;
+}
+
 .mm-eu-w-order-bar {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px;
     padding: 16px 18px; background: @mm-eu-w-bg-subtle; border-radius: @mm-eu-w-radius;

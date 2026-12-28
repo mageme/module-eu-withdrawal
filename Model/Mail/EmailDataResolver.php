@@ -10,6 +10,7 @@ namespace MageMe\EUWithdrawal\Model\Mail;
 use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
+use Magento\Store\Model\ScopeInterface;
 
 /**
  * Shared resolver for common email-template variables that depend on the
@@ -55,16 +56,36 @@ class EmailDataResolver
     }
 
     /**
-     * "May 28, 2025 14:32 UTC" — used by the receipt for the legal timestamp.
+     * "25.12.2026, 08:10 MEZ" — the submission time Art. 11a(4) asks for, in the store's language and timezone.
+     *
+     * @param ?string $mysqlDate UTC.
+     * @param int $storeId
+     * @return string
      */
-    public function formatDateTimeUtc(?string $mysqlDate): string
+    public function formatDateTime(?string $mysqlDate, int $storeId): string
     {
         if ($mysqlDate === null || $mysqlDate === '') {
             return '';
         }
         try {
             $dt = new \DateTimeImmutable($mysqlDate, new \DateTimeZone('UTC'));
-            return $dt->format('M j, Y H:i') . ' UTC';
+            $timezone = $this->timezone->getConfigTimezone(ScopeInterface::SCOPE_STORE, $storeId);
+            $dateTime = $this->timezone->formatDateTime(
+                $dt,
+                \IntlDateFormatter::MEDIUM,
+                \IntlDateFormatter::SHORT,
+                null,
+                $timezone,
+            );
+            $zone = $this->timezone->formatDateTime(
+                $dt,
+                \IntlDateFormatter::MEDIUM,
+                \IntlDateFormatter::SHORT,
+                null,
+                $timezone,
+                'z',
+            );
+            return $dateTime . ' ' . $zone;
         } catch (\Throwable) {
             return '';
         }

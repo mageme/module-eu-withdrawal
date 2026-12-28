@@ -166,7 +166,7 @@ class WithdrawalNotificationSender
 
             try {
                 $req = $this->requestRepository->get($requestId);
-                $submittedAt = $this->emailData->formatDate((string) $req->getCreatedAt(), $resolvedStoreId);
+                $submittedAt = $this->emailData->formatDateTime((string) $req->getSubmittedAt(), $resolvedStoreId);
                 $orderEntityId = (int) $req->getOrderId();
                 $customerId = $req->getCustomerId();
                 $refundMethod = $this->emailData->getRefundMethod($orderEntityId);

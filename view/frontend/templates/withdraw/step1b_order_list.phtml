@@ -6,6 +6,11 @@
 /** @var \MageMe\EUWithdrawal\Block\Withdraw\OrderSelector $block */
 /** @var \Magento\Framework\Escaper $escaper */
 $orders = $block->getOrders();
+$findGuestOrder = $block->getChildBlock('find_guest_order');
+if ($findGuestOrder) {
+    $findGuestOrder->setData('email', $block->getCustomerEmail());
+    $findGuestOrder->setData('expanded', $orders === []);
+}
 
 $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="1" fill="currentColor" stroke="none"/></svg>';
 ?>
@@ -47,6 +52,7 @@ $svgInfo = '<svg class="mm-eu-w-banner-icon-svg" viewBox="0 0 24 24" width="20" 
                 </div>
             <?php endif; ?>
         <?php endif; ?>
+        <?= /* @noEscape */ $block->getChildHtml('find_guest_order') ?>
     </div>
     <div class="mm-eu-w-banner mm-eu-w-banner--info">
         <span class="mm-eu-w-banner-icon" aria-hidden="true"><?= /* @noEscape */ $svgInfo ?></span>

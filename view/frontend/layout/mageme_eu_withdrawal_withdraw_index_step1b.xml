@@ -20,6 +20,11 @@
                        as="order_rows"
                        cacheable="false"
                        template="MageMe_EUWithdrawal::withdraw/step1b_orders_rows.phtml"/>
+                <block class="MageMe\EUWithdrawal\Block\Withdraw\FindOrderForm"
+                       name="mageme_eu_withdrawal.find_guest_order"
+                       as="find_guest_order"
+                       cacheable="false"
+                       template="MageMe_EUWithdrawal::withdraw/step1b_find_guest_order.phtml"/>
             </block>
         </referenceContainer>
     </body>

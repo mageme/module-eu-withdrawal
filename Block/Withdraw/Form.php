@@ -442,6 +442,7 @@ class Form extends Template
         if (!$this->isCustomerLoggedIn()) {
             return false;
         }
-        return (int) $order->getCustomerId() !== (int) $this->customerSession->getCustomerId();
+        $orderCustomerId = (int) $order->getCustomerId();
+        return $orderCustomerId !== 0 && $orderCustomerId !== (int) $this->customerSession->getCustomerId();
     }
 }

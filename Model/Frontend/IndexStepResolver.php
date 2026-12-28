@@ -42,6 +42,10 @@ class IndexStepResolver
         if ($orderId !== '') {
             return 'step2';
         }
+        // The answer of a lookup that mailed a link is a page of its own, for a signed-in customer too.
+        if ((string) $this->request->getParam('lookup', '') === 'sent') {
+            return 'step1a';
+        }
         $this->customerSession->start();
         return $this->customerSession->isLoggedIn() ? 'step1b' : 'step1a';
     }

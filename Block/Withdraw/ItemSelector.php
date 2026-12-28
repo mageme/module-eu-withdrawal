@@ -472,11 +472,13 @@ class ItemSelector extends Template
             return null;
         }
 
-        // Logged-in customers may only withdraw from their own orders. Anonymous
-        // visitors fall through — the customer-email check on Submit is the
-        // authoritative guard (anti-enumeration response is identical).
+        // An order of another account is never shown to a logged-in customer. Guest
+        // orders and anonymous visitors fall through — the page's access gate and
+        // the identity check on Submit are the authoritative guards.
+        $orderCustomerId = (int) $order->getCustomerId();
         if ($this->customerSession->isLoggedIn()
-            && (int) $order->getCustomerId() !== (int) $this->customerSession->getCustomerId()) {
+            && $orderCustomerId !== 0
+            && $orderCustomerId !== (int) $this->customerSession->getCustomerId()) {
             return null;
         }
 

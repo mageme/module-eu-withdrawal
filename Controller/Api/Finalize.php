@@ -8,9 +8,7 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Controller\Api;
 
 use MageMe\EUWithdrawal\Api\PublicRefusalInterface;
-use MageMe\EUWithdrawal\Model\Customer\CustomerIdentity;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
-use MageMe\EUWithdrawal\Model\Eligibility\DeadlineReferenceTime;
 use MageMe\EUWithdrawal\Model\Request\SubmissionInputNormalizer;
 use MageMe\EUWithdrawal\Model\Request\SubmitCommand;
 use MageMe\EUWithdrawal\Model\Request\SubmitOutcome;
@@ -18,7 +16,6 @@ use MageMe\EUWithdrawal\Model\Request\WithdrawalSubmissionService;
 use MageMe\EUWithdrawal\Model\Security\ClientIp;
 use MageMe\EUWithdrawal\Model\Security\ResponseTimer;
 use MageMe\EUWithdrawal\Model\Session as WithdrawalSession;
-use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
 use Magento\Framework\App\Request\InvalidRequestException;
@@ -72,7 +69,6 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
      * @param JsonFactory $jsonFactory
      * @param WithdrawalSubmissionService $submissionService
      * @param SubmissionInputNormalizer $normalizer
-     * @param CustomerSession $customerSession
      * @param StoreManagerInterface $storeManager
      * @param ResponseTimer $responseTimer
      * @param FormKeyValidator $formKeyValidator
@@ -83,14 +79,12 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
      * @param WithdrawalSession $withdrawalSession
      * @param LocaleResolverInterface $localeResolver
      * @param ClientIp $clientIp
-     * @param DeadlineReferenceTime $deadlineReferenceTime
      */
     public function __construct(
         private readonly HttpRequestInterface $request,
         private readonly JsonFactory $jsonFactory,
         private readonly WithdrawalSubmissionService $submissionService,
         private readonly SubmissionInputNormalizer $normalizer,
-        private readonly CustomerSession $customerSession,
         private readonly StoreManagerInterface $storeManager,
         private readonly ResponseTimer $responseTimer,
         private readonly FormKeyValidator $formKeyValidator,
@@ -101,7 +95,6 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
         private readonly WithdrawalSession $withdrawalSession,
         private readonly LocaleResolverInterface $localeResolver,
         private readonly ClientIp $clientIp,
-        private readonly DeadlineReferenceTime $deadlineReferenceTime,
     ) {
     }
 
@@ -121,15 +114,9 @@ class Finalize implements HttpPostActionInterface, CsrfAwareActionInterface
 
         $orderIncrementId = trim((string) ($payload['orderId'] ?? $payload['order_id'] ?? ''));
 
-        // A signed-in customer files under the account; a guest files only for the order a magic-link
-        // token or the Lookup session verified, whatever email and name the JS payload carried.
-        if ($this->customerSession->isLoggedIn()) {
-            // A signed-in customer never files with the reference time of a guest's lookup link.
-            $this->deadlineReferenceTime->bind(null, null);
-            $identity = new CustomerIdentity((int) $this->customerSession->getCustomerId(), null);
-        } else {
-            $identity = $this->identityFactory->create();
-        }
+        // A signed-in customer files under the account; a guest order is filed only when a magic-link
+        // token or the Lookup session verified it, whatever email and name the JS payload carried.
+        $identity = $this->identityFactory->createForFiling();
         if (!$identity->isLoggedIn() && $identity->boundOrderEntityId === null) {
             return $this->uniformFail($result);
         }

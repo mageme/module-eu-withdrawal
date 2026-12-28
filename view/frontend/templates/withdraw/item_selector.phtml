@@ -145,6 +145,7 @@ $selectionModeKey = $isFullOrder ? 'full_order' : 'per_item';
                         <input type="number"
                                class="mm-eu-w-qty-input"
                                name="items[<?= /* @noEscape */ $orderItemId ?>]"
+                               aria-label="<?= $escaper->escapeHtmlAttr(__('Qty: ') . $state->name) ?>"
                                value="0"
                                min="0"
                                max="<?= /* @noEscape */ $remaining ?>"

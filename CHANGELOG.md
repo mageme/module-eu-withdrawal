@@ -1,3 +1,10 @@
+## 1.3.1
+
++ New: Signed-in customers can find an order they placed as a guest by its order number and email, in a form below the order list on the storefront withdrawal page
+- Fix: The "Your withdrawal request has been submitted" email to the customer showing only the date of the request, without the time
+- Fix: The separate withdrawal receipt email and the digital content waiver confirmation email to the customer showing the date and time in UTC and in English format instead of the store's time zone and language
+- Fix: Quantity fields on the storefront withdrawal form having no name for screen readers, on Luma
+
 ## 1.3.0
 
 + New: Headless Storefront settings point the links in customer emails to the withdrawal, receipt and order pages of your own frontend

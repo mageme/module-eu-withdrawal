@@ -1,0 +1,52 @@
+<?php
+/**
+ * Copyright © MageMe. All rights reserved.
+ * See LICENSE for license terms, or https://mageme.com/license.
+ */
+/**
+ * The order lookup form with its messages, shared by step 1a (guest) and step 1b (signed-in customer).
+ */
+/** @var \MageMe\EUWithdrawal\Block\Withdraw\FindOrderForm $block */
+/** @var \Magento\Framework\Escaper $escaper */
+?>
+<?php if ($block->isLookupFailed()): ?>
+    <div role="alert" class="mm-eu-w-banner mm-eu-w-banner--error">
+        <span class="mm-eu-w-banner-text">
+            <?= $escaper->escapeHtml(__('We could not find an order matching that email. Double-check your order number and email address.')) ?>
+            <?= /* @noEscape */ strtr($escaper->escapeHtml($block->getLookupFailureHint()), [
+                '%1' => '<a href="' . $escaper->escapeUrl($block->getSupportUrl()) . '">',
+                '%2' => '</a>',
+            ]) ?>
+        </span>
+    </div>
+<?php endif; ?>
+<?php if ($block->isLookupThrottled()): ?>
+    <div role="alert" class="mm-eu-w-banner mm-eu-w-banner--error">
+        <span class="mm-eu-w-banner-text"><?= $escaper->escapeHtml(__('Too many attempts from your connection. Please try again later or contact us.')) ?></span>
+    </div>
+<?php endif; ?>
+<form class="mm-eu-w-find-form" method="post" action="<?= $escaper->escapeUrl($block->getFormAction() . $block->getData('fragment')) ?>">
+    <?= /* @noEscape */ $block->getBlockHtml('formkey') ?>
+    <div class="mm-eu-w-field">
+        <label for="mm-eu-w-order-id"><?= $escaper->escapeHtml(__('Order Number')) ?></label>
+        <input id="mm-eu-w-order-id" type="text" name="order_id" required
+               placeholder="<?= $escaper->escapeHtmlAttr(__('e.g. 12345')) ?>">
+        <small class="mm-eu-w-field-help">
+            <?= $escaper->escapeHtml(__('You can find this in your order confirmation email.')) ?>
+        </small>
+    </div>
+    <div class="mm-eu-w-field">
+        <label for="mm-eu-w-email"><?= $escaper->escapeHtml(__('Email Address')) ?></label>
+        <input id="mm-eu-w-email" type="email" name="email" required
+               value="<?= $escaper->escapeHtmlAttr((string) $block->getData('email')) ?>"
+               placeholder="<?= $escaper->escapeHtmlAttr(__('you@example.com')) ?>">
+        <small class="mm-eu-w-field-help">
+            <?= $escaper->escapeHtml(__('Must match the email used for the order.')) ?>
+            <?= $escaper->escapeHtml(__("We'll confirm receipt of your withdrawal at this address.")) ?>
+        </small>
+    </div>
+    <button type="submit" class="mm-eu-w-btn mm-eu-w-btn--primary mm-eu-w-btn--block">
+        <?= $escaper->escapeHtml(__('Find My Order')) ?>
+    </button>
+    <?= /* @noEscape */ $block->renderReCaptcha() ?>
+</form>

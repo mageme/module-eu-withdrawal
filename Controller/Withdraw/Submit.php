@@ -8,9 +8,7 @@ declare(strict_types=1);
 namespace MageMe\EUWithdrawal\Controller\Withdraw;
 
 use MageMe\EUWithdrawal\Api\PublicRefusalInterface;
-use MageMe\EUWithdrawal\Model\Customer\CustomerIdentity;
 use MageMe\EUWithdrawal\Model\Customer\CustomerIdentityFactory;
-use MageMe\EUWithdrawal\Model\Eligibility\DeadlineReferenceTime;
 use MageMe\EUWithdrawal\Model\Request\StatementIdentityResolver;
 use MageMe\EUWithdrawal\Model\Request\SubmissionInputNormalizer;
 use MageMe\EUWithdrawal\Model\Request\SubmitCommand;
@@ -20,7 +18,6 @@ use MageMe\EUWithdrawal\Model\Security\ClientIp;
 use MageMe\EUWithdrawal\Model\Security\ResponseTimer;
 use MageMe\EUWithdrawal\Model\Security\UniformResponse;
 use MageMe\EUWithdrawal\Model\Session as WithdrawalSession;
-use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
 use Magento\Framework\App\Request\InvalidRequestException;
@@ -44,7 +41,6 @@ class Submit implements HttpPostActionInterface, CsrfAwareActionInterface
      * @param MessageManager $messageManager
      * @param WithdrawalSubmissionService $submissionService
      * @param SubmissionInputNormalizer $normalizer
-     * @param CustomerSession $customerSession
      * @param WithdrawalSession $withdrawalSession
      * @param LocaleResolverInterface $localeResolver
      * @param ResponseTimer $responseTimer
@@ -52,7 +48,6 @@ class Submit implements HttpPostActionInterface, CsrfAwareActionInterface
      * @param ClientIp $clientIp
      * @param LoggerInterface $logger
      * @param CustomerIdentityFactory $identityFactory
-     * @param DeadlineReferenceTime $deadlineReferenceTime
      */
     public function __construct(
         private readonly RequestInterface $request,
@@ -60,7 +55,6 @@ class Submit implements HttpPostActionInterface, CsrfAwareActionInterface
         private readonly MessageManager $messageManager,
         private readonly WithdrawalSubmissionService $submissionService,
         private readonly SubmissionInputNormalizer $normalizer,
-        private readonly CustomerSession $customerSession,
         private readonly WithdrawalSession $withdrawalSession,
         private readonly LocaleResolverInterface $localeResolver,
         private readonly ResponseTimer $responseTimer,
@@ -68,7 +62,6 @@ class Submit implements HttpPostActionInterface, CsrfAwareActionInterface
         private readonly ClientIp $clientIp,
         private readonly LoggerInterface $logger,
         private readonly CustomerIdentityFactory $identityFactory,
-        private readonly DeadlineReferenceTime $deadlineReferenceTime,
     ) {
     }
 
@@ -82,21 +75,15 @@ class Submit implements HttpPostActionInterface, CsrfAwareActionInterface
         $this->responseTimer->start();
         $redirect = $this->redirectFactory->create();
 
-        // A guest files only for the order a magic-link token or the Lookup session verified.
-        if ($this->customerSession->isLoggedIn()) {
-            // A signed-in customer never files with the reference time of a guest's lookup link.
-            $this->deadlineReferenceTime->bind(null, null);
-            $identity = new CustomerIdentity((int) $this->customerSession->getCustomerId(), null);
-        } else {
-            $identity = $this->identityFactory->create();
-        }
+        // A guest order is filed only when a magic-link token or the Lookup session verified it.
+        $identity = $this->identityFactory->createForFiling();
         if (!$identity->isLoggedIn() && $identity->boundOrderEntityId === null) {
             return $this->uniformAnswer($redirect);
         }
         $name = trim((string) $this->request->getPost('name'));
         $orderId = trim((string) $this->request->getPost('order_id'));
         $email = trim((string) $this->request->getPost('email'));
-        if ($this->customerSession->isLoggedIn()) {
+        if ($identity->isLoggedIn()) {
             // A signed-in customer withdraws under the account, whatever the form posted.
             ['name' => $name, 'email' => $email] = $this->statementIdentity->resolve(null);
         }

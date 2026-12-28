@@ -77,6 +77,16 @@ class OrderSelector extends Template
         return $this->customerSession->isLoggedIn();
     }
 
+    /**
+     * Email of the signed-in customer's account; empty for a guest.
+     *
+     * @return string
+     */
+    public function getCustomerEmail(): string
+    {
+        return $this->isCustomerLoggedIn() ? (string) $this->customerSession->getCustomer()->getEmail() : '';
+    }
+
     /** @return OrderInterface[] */
     public function getOrders(): array
     {
